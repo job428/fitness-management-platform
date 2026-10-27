@@ -16,24 +16,9 @@ type PackageBreakdown = {
   revenue: number;
 };
 
-type BranchBreakdown = {
-  branch: string;
-  checkIns: number;
-};
-
 type HourPoint = {
   hour: number;
   checkIns: number;
-};
-
-type ExpiringMembership = {
-  membershipId: number;
-  memberId: string;
-  memberCode: string;
-  memberName: string;
-  packageName: string;
-  expireDate: string;
-  daysLeft: number;
 };
 
 type ReportOverview = {
@@ -44,13 +29,10 @@ type ReportOverview = {
     newMembers: number;
     revenue: number;
     activeMemberships: number;
-    expiringSoon: number;
   };
   daily: DailyPoint[];
   packages: PackageBreakdown[];
-  branches: BranchBreakdown[];
   peakHours: HourPoint[];
-  expiring: ExpiringMembership[];
 };
 
 type ExportType = 'checkins' | 'members' | 'revenue';
@@ -198,7 +180,7 @@ export default function ReportsPage() {
           <p className="text-xs uppercase tracking-[0.35em] text-cyan-300">Reports</p>
           <h1 className="mt-2 text-3xl font-semibold text-white">รายงานและสถิติ</h1>
           <p className="mt-2 text-sm text-slate-400">
-            สรุปการเข้าใช้บริการ ยอดขายแพ็กเกจ และสมาชิกใกล้หมดอายุ ตามช่วงวันที่ที่เลือก
+            สรุปการเข้าใช้บริการ ยอดขายแพ็กเกจ และช่วงเวลาที่คนเข้าเยอะ ตามช่วงวันที่ที่เลือก
           </p>
         </div>
 
@@ -271,7 +253,7 @@ export default function ReportsPage() {
         <div className="rounded-2xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">{error}</div>
       ) : null}
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <StatCard label="เช็กอินทั้งหมด" value={summary ? formatNumber(summary.checkIns) : '—'} unit="ครั้ง" tone="cyan" />
         <StatCard
           label="สมาชิกที่มาใช้บริการ"
@@ -286,12 +268,6 @@ export default function ReportsPage() {
           value={summary ? formatNumber(summary.activeMemberships) : '—'}
           unit="คน"
           tone="slate"
-        />
-        <StatCard
-          label="หมดอายุใน 7 วัน"
-          value={summary ? formatNumber(summary.expiringSoon) : '—'}
-          unit="คน"
-          tone="rose"
         />
       </section>
 
@@ -334,56 +310,27 @@ export default function ReportsPage() {
         )}
       </section>
 
-      <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
-        <section className="rounded-[1.5rem] border border-white/10 bg-slate-900/50 p-5">
-          <h2 className="text-lg font-semibold text-white">ช่วงเวลาที่คนเข้าเยอะ</h2>
-          <p className="mt-1 text-xs text-slate-500">
-            ช่วงที่หนาแน่นที่สุด {peakHour.checkIns > 0 ? `${peakHour.hour.toString().padStart(2, '0')}:00 น.` : '—'}
-          </p>
+      <section className="rounded-[1.5rem] border border-white/10 bg-slate-900/50 p-5">
+        <h2 className="text-lg font-semibold text-white">ช่วงเวลาที่คนเข้าเยอะ</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          ช่วงที่หนาแน่นที่สุด {peakHour.checkIns > 0 ? `${peakHour.hour.toString().padStart(2, '0')}:00 น.` : '—'}
+        </p>
 
-          <div className="mt-4 flex h-32 items-stretch gap-1">
-            {(data?.peakHours ?? []).map((point) => (
-              <div key={point.hour} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
-                <div className="flex h-full w-full items-end">
-                  <div
-                    className={`w-full rounded-t ${point.checkIns > 0 ? 'bg-emerald-400/70' : 'bg-transparent'}`}
-                    style={{ height: point.checkIns > 0 ? `${Math.max(4, (point.checkIns / hourMax) * 100)}%` : '0%' }}
-                    title={`${point.hour}:00 · ${formatNumber(point.checkIns)} ครั้ง`}
-                  />
-                </div>
-                <span className="text-[0.55rem] text-slate-500">{point.hour % 3 === 0 ? point.hour : ''}</span>
+        <div className="mt-4 flex h-32 items-stretch gap-1">
+          {(data?.peakHours ?? []).map((point) => (
+            <div key={point.hour} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
+              <div className="flex h-full w-full items-end">
+                <div
+                  className={`w-full rounded-t ${point.checkIns > 0 ? 'bg-emerald-400/70' : 'bg-transparent'}`}
+                  style={{ height: point.checkIns > 0 ? `${Math.max(4, (point.checkIns / hourMax) * 100)}%` : '0%' }}
+                  title={`${point.hour}:00 · ${formatNumber(point.checkIns)} ครั้ง`}
+                />
               </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="rounded-[1.5rem] border border-white/10 bg-slate-900/50 p-5">
-          <h2 className="text-lg font-semibold text-white">สาขา</h2>
-          <div className="mt-4 space-y-3">
-            {(data?.branches ?? []).length === 0 ? (
-              <p className="text-sm text-slate-400">ไม่มีข้อมูล</p>
-            ) : (
-              data?.branches.map((branch) => {
-                const max = Math.max(1, ...(data.branches.map((item) => item.checkIns) ?? [1]));
-                return (
-                  <div key={branch.branch}>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="text-slate-300">{branch.branch}</span>
-                      <span className="tabular-nums text-slate-400">{formatNumber(branch.checkIns)} ครั้ง</span>
-                    </div>
-                    <div className="mt-1 h-2 rounded-full bg-white/5">
-                      <div
-                        className="h-2 rounded-full bg-cyan-400/70"
-                        style={{ width: `${Math.max(3, (branch.checkIns / max) * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </section>
-      </div>
+              <span className="text-[0.55rem] text-slate-500">{point.hour % 3 === 0 ? point.hour : ''}</span>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <section className="rounded-[1.5rem] border border-white/10 bg-slate-900/50 p-5">
         <h2 className="text-lg font-semibold text-white">แพ็กเกจที่ขายได้ในช่วงนี้</h2>
@@ -414,44 +361,6 @@ export default function ReportsPage() {
               )}
             </tbody>
           </table>
-        </div>
-      </section>
-
-      <section className="rounded-[1.5rem] border border-white/10 bg-slate-900/50 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold text-white">สมาชิกใกล้หมดอายุ (14 วัน)</h2>
-          <p className="text-xs text-slate-500">เรียงตามวันหมดอายุน้อยที่สุด</p>
-        </div>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {(data?.expiring ?? []).length === 0 ? (
-            <p className="text-sm text-slate-400">ไม่มีสมาชิกที่ใกล้หมดอายุ</p>
-          ) : (
-            data?.expiring.map((item) => (
-              <div key={item.membershipId} className="rounded-2xl border border-white/10 bg-slate-950/40 px-4 py-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-white">{item.memberName}</p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {item.memberCode} · {item.packageName}
-                    </p>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2 py-1 text-[0.65rem] ${
-                      item.daysLeft <= 3
-                        ? 'bg-rose-500/15 text-rose-200'
-                        : item.daysLeft <= 7
-                          ? 'bg-amber-500/15 text-amber-200'
-                          : 'bg-emerald-500/15 text-emerald-200'
-                    }`}
-                  >
-                    {item.daysLeft <= 0 ? 'หมดวันนี้' : `เหลือ ${item.daysLeft} วัน`}
-                  </span>
-                </div>
-                <p className="mt-2 text-xs text-slate-500">หมดอายุ {formatThaiDate(item.expireDate)}</p>
-              </div>
-            ))
-          )}
         </div>
       </section>
     </div>

@@ -9,7 +9,6 @@ export interface ReportSummary {
   newMembers: number;
   revenue: number;
   activeMemberships: number;
-  expiringSoon: number;
 }
 
 export interface DailyPoint {
@@ -26,24 +25,9 @@ export interface PackageBreakdown {
   revenue: number;
 }
 
-export interface BranchBreakdown {
-  branch: string;
-  checkIns: number;
-}
-
 export interface HourPoint {
   hour: number;
   checkIns: number;
-}
-
-export interface ExpiringMembership {
-  membershipId: number;
-  memberId: string;
-  memberCode: string;
-  memberName: string;
-  packageName: string;
-  expireDate: string;
-  daysLeft: number;
 }
 
 export interface ReportOverview {
@@ -51,9 +35,7 @@ export interface ReportOverview {
   summary: ReportSummary;
   daily: DailyPoint[];
   packages: PackageBreakdown[];
-  branches: BranchBreakdown[];
   peakHours: HourPoint[];
-  expiring: ExpiringMembership[];
 }
 
 export type ExportType = 'checkins' | 'members' | 'revenue';

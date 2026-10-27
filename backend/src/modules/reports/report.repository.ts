@@ -2,10 +2,8 @@ import type { RowDataPacket } from 'mysql2/promise';
 
 import { mysqlPool } from '../../db/mysql.js';
 import type {
-  BranchBreakdown,
   DailyPoint,
   DateRange,
-  ExpiringMembership,
   HourPoint,
   PackageBreakdown,
   ReportOverview,
@@ -28,24 +26,9 @@ interface PackageRow extends RowDataPacket {
   revenue: number | string;
 }
 
-interface BranchRow extends RowDataPacket {
-  branch: string | null;
-  total: number | string;
-}
-
 interface HourRow extends RowDataPacket {
   hour: number;
   total: number | string;
-}
-
-interface ExpiringRow extends RowDataPacket {
-  membership_id: number;
-  member_id: string;
-  member_code: string | null;
-  member_name: string | null;
-  package_name: string | null;
-  expire_date: string;
-  days_left: number;
 }
 
 const toNumber = (value: number | string | null | undefined): number => {
@@ -84,9 +67,7 @@ export class ReportRepository {
             FROM member_memberships mm
             JOIN membership_packages p ON p.id = mm.package_id
            WHERE mm.is_deleted = 0 AND DATE(mm.created_at) BETWEEN ? AND ?) AS revenue,
-         (SELECT COUNT(*) FROM member_memberships WHERE is_deleted = 0 AND status = 'Active' AND expire_date >= CURDATE()) AS activeMemberships,
-         (SELECT COUNT(*) FROM member_memberships
-           WHERE is_deleted = 0 AND status = 'Active' AND expire_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)) AS expiringSoon`,
+         (SELECT COUNT(*) FROM member_memberships WHERE is_deleted = 0 AND status = 'Active' AND expire_date >= CURDATE()) AS activeMemberships`,
       [range.from, range.to, range.from, range.to, range.from, range.to, range.from, range.to],
     );
 
@@ -97,7 +78,6 @@ export class ReportRepository {
       newMembers: toNumber(row?.newMembers),
       revenue: toNumber(row?.revenue),
       activeMemberships: toNumber(row?.activeMemberships),
-      expiringSoon: toNumber(row?.expiringSoon),
     };
   }
 
@@ -160,22 +140,6 @@ export class ReportRepository {
     }));
   }
 
-  async getBranches(range: DateRange): Promise<BranchBreakdown[]> {
-    const [rows] = await mysqlPool.query<BranchRow[]>(
-      `SELECT NULLIF(TRIM(branch), '') AS branch, COUNT(*) AS total
-         FROM check_ins
-        WHERE DATE(checked_in_at) BETWEEN ? AND ?
-        GROUP BY NULLIF(TRIM(branch), '')
-        ORDER BY total DESC`,
-      [range.from, range.to],
-    );
-
-    return rows.map((row) => ({
-      branch: row.branch ?? 'ไม่ระบุสาขา',
-      checkIns: toNumber(row.total),
-    }));
-  }
-
   async getPeakHours(range: DateRange): Promise<HourPoint[]> {
     const [rows] = await mysqlPool.query<HourRow[]>(
       `SELECT HOUR(checked_in_at) AS hour, COUNT(*) AS total
@@ -192,48 +156,14 @@ export class ReportRepository {
     return Array.from({ length: 24 }, (_, hour) => ({ hour, checkIns: counts.get(hour) ?? 0 }));
   }
 
-  async getExpiring(limitDays = 14, limit = 12): Promise<ExpiringMembership[]> {
-    const [rows] = await mysqlPool.query<ExpiringRow[]>(
-      `SELECT mm.id AS membership_id,
-              mm.member_id,
-              m.member_code,
-              CONCAT_WS(' ', m.first_name, m.last_name) AS member_name,
-              p.package_name,
-              mm.expire_date,
-              DATEDIFF(mm.expire_date, CURDATE()) AS days_left
-         FROM member_memberships mm
-         JOIN members m ON m.id = mm.member_id
-         LEFT JOIN membership_packages p ON p.id = mm.package_id
-        WHERE mm.is_deleted = 0
-          AND m.is_deleted = 0
-          AND mm.status = 'Active'
-          AND mm.expire_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL ? DAY)
-        ORDER BY mm.expire_date ASC
-        LIMIT ?`,
-      [limitDays, limit],
-    );
-
-    return rows.map((row) => ({
-      membershipId: row.membership_id,
-      memberId: row.member_id,
-      memberCode: row.member_code ?? '',
-      memberName: row.member_name?.trim() || 'ไม่ระบุชื่อ',
-      packageName: row.package_name ?? 'ไม่ระบุแพ็กเกจ',
-      expireDate: toIsoDay(row.expire_date),
-      daysLeft: Number(row.days_left),
-    }));
-  }
-
   async getOverview(range: DateRange): Promise<ReportOverview> {
-    const [summary, daily, packages, branches, peakHours, expiring] = await Promise.all([
+    const [summary, daily, packages, peakHours] = await Promise.all([
       this.getSummary(range),
       this.getDaily(range),
       this.getPackages(range),
-      this.getBranches(range),
       this.getPeakHours(range),
-      this.getExpiring(),
     ]);
 
-    return { range, summary, daily, packages, branches, peakHours, expiring };
+    return { range, summary, daily, packages, peakHours };
   }
 }
