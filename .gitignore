@@ -11,3 +11,21 @@ npm-debug.log*
 pnpm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# local secrets & vendor/artifacts
+*.key
+*.pem
+*.crt
+ZKFingerSDK_Windows_Standard/
+experiments/
+*.tsbuildinfo
+logs/
+nul
+NUL
+dist/
+backend/tools/vendor/Interception/
+**/bin/
+**/obj/
+**/publish/
+**/*.exe
+**/*.dll

@@ -1,0 +1,63 @@
+import { Router } from 'express';
+import { publishScannerEvent, subscribeScannerEvents } from './scanner.events.js';
+import { CheckInError } from '../checkins/checkin.service.js';
+import { QrCodeError, QrCodeService } from '../qrcodes/qr-code.service.js';
+
+export function createScannerRouter(): Router {
+  const router = Router();
+  const qrCodeService = new QrCodeService();
+
+  router.get('/scanner-events/stream', (req, res) => {
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+    res.write(': connected\n\n');
+    subscribeScannerEvents(res);
+    const keepAlive = setInterval(() => res.write(': ping\n\n'), 15000);
+    res.on('close', () => clearInterval(keepAlive));
+    void req;
+  });
+
+  router.post('/scanner-events', async (req, res, next) => {
+    const value = typeof req.body?.value === 'string' ? req.body.value.trim() : '';
+    if (!value) {
+      res.status(422).json({ error: { code: 'INVALID_SCANNER_EVENT', message: 'value is required' } });
+      return;
+    }
+
+    try {
+      const checkIn = await qrCodeService.redeem(value);
+      const event = {
+        value,
+        scannedAt: new Date().toISOString(),
+        source: typeof req.body?.source === 'string' ? req.body.source : 'windows-sunmi-bridge',
+        result: 'accepted' as const,
+        checkIn,
+      };
+      publishScannerEvent(event);
+      res.status(200).json({ data: event });
+    } catch (error) {
+      const event = {
+        value,
+        scannedAt: new Date().toISOString(),
+        source: typeof req.body?.source === 'string' ? req.body.source : 'windows-sunmi-bridge',
+        result: 'rejected' as const,
+        error: error instanceof QrCodeError ? { code: error.code, message: error.message } : { code: 'QR_REDEEM_FAILED', message: 'QR check-in failed' },
+      };
+      publishScannerEvent(event);
+      if (error instanceof QrCodeError || error instanceof CheckInError) {
+        const statusCode = error instanceof QrCodeError ? error.statusCode : error.statusCode;
+        const code = error instanceof QrCodeError ? error.code : error.code;
+        const message = error.message;
+        event.error = { code, message };
+        res.status(statusCode).json({ data: event });
+        return;
+      }
+      next(error);
+    }
+  });
+
+  return router;
+}

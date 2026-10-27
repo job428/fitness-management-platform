@@ -1,0 +1,375 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+type CheckInResponse = {
+  preview?: {
+    member?: { fullName?: string; memberCode?: string; avatarUrl?: string };
+    currentMembership?: { package?: { packageName?: string }; remainingVisits?: number | null } | null;
+    eligibility?: { canCheckIn?: boolean; reason?: string | null };
+  };
+  checkIn?: { checkedInAt?: string; status?: string };
+  matchScore?: number | null;
+};
+
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1').replace(/\/$/, '');
+
+function formatTime(value?: string) {
+  if (!value) return new Intl.DateTimeFormat('th-TH', { timeStyle: 'short' }).format(new Date());
+  return new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
+}
+
+let kioskAudioContext: AudioContext | null = null;
+
+function getKioskAudioContext() {
+  const AudioContextClass = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioContextClass) return null;
+  kioskAudioContext ??= new AudioContextClass();
+  return kioskAudioContext;
+}
+
+async function enableKioskAudio() {
+  const context = getKioskAudioContext();
+  if (context?.state === 'suspended') await context.resume();
+}
+
+async function playKioskTone(kind: 'success' | 'error') {
+  const context = getKioskAudioContext();
+  if (!context) return;
+  if (context.state === 'suspended') await context.resume();
+  const now = context.currentTime;
+  const isSuccess = kind === 'success';
+  const notes = isSuccess ? [
+    { frequency: 1040, duration: 0.72, gap: 0 },
+  ] : [
+    { frequency: 1040, duration: 0.16, gap: 0.12 },
+    { frequency: 1040, duration: 0.16, gap: 0.12 },
+    { frequency: 1040, duration: 0.16, gap: 0 },
+  ];
+  let offset = 0;
+  notes.forEach(({ frequency, duration, gap }) => {
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = isSuccess ? 'square' : 'sine';
+    oscillator.frequency.value = frequency;
+    const start = now + offset;
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(0.42, start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start(start);
+    oscillator.stop(start + duration + 0.02);
+    offset += duration + gap;
+  });
+  // Keep the shared context open so later scans can play tones too.
+}
+
+type CheckInApiError = Error & { code?: string };
+
+async function scanFingerprint(signal: AbortSignal): Promise<CheckInResponse> {
+  const response = await fetch(`${apiBaseUrl}/fingerprints/device/scan`, {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const apiError = new Error(payload?.error?.message ?? 'Fingerprint scan failed') as CheckInApiError;
+    apiError.code = payload?.error?.code;
+    throw apiError;
+  }
+  return payload as CheckInResponse;
+}
+
+const READY_MESSAGE = 'พร้อมรับ QR หรือวางนิ้วบนเครื่องอ่าน';
+
+export default function CustomerCheckInPage() {
+  const [result, setResult] = useState<CheckInResponse | null>(null);
+  const [phase, setPhase] = useState<'ready' | 'checking' | 'success' | 'denied'>('ready');
+  const [message, setMessage] = useState(READY_MESSAGE);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const nextTimerRef = useRef<number | null>(null);
+  const resultTimerRef = useRef<number | null>(null);
+  const resultProgressTimerRef = useRef<number | null>(null);
+  // เก็บว่ากำลังแสดงการ์ดผลเช็กอินอยู่ไหม + เริ่มแสดงเมื่อไร
+  const resultShownRef = useRef(false);
+  const resultSetAtRef = useRef(0);
+  const [resultProgress, setResultProgress] = useState(0);
+
+  const startResultProgress = useCallback(() => {
+    if (resultProgressTimerRef.current) window.clearInterval(resultProgressTimerRef.current);
+    const startedAt = performance.now();
+    const duration = 6500;
+    setResultProgress(100);
+    resultProgressTimerRef.current = window.setInterval(() => {
+      const elapsed = performance.now() - startedAt;
+      setResultProgress(Math.max(0, 100 - (elapsed / duration) * 100));
+    }, 50);
+  }, []);
+
+  // ตั้งเวลาล้างการ์ดผลเช็กอิน แต่ถ้าหน้าจอถูกซ่อนอยู่จะยังไม่ล้าง (กันลูกค้าไม่เห็นผล)
+  const armResultTimer = useCallback((delay: number, onElapsed: () => void) => {
+    if (resultTimerRef.current) window.clearTimeout(resultTimerRef.current);
+    const tick = () => {
+      if (document.hidden) {
+        resultTimerRef.current = window.setTimeout(tick, 800);
+        return;
+      }
+      onElapsed();
+    };
+    resultTimerRef.current = window.setTimeout(tick, delay);
+  }, []);
+
+  const markResultShown = useCallback(() => {
+    resultShownRef.current = true;
+    resultSetAtRef.current = Date.now();
+  }, []);
+
+  const scheduleScan = useCallback((delay = 350) => {
+    if (nextTimerRef.current) window.clearTimeout(nextTimerRef.current);
+    nextTimerRef.current = window.setTimeout(() => {
+      nextTimerRef.current = null;
+      void runScan();
+    }, delay);
+  }, []);
+
+  const clearResult = useCallback(() => {
+    resultShownRef.current = false;
+    resultSetAtRef.current = 0;
+    if (resultProgressTimerRef.current) window.clearInterval(resultProgressTimerRef.current);
+    setResultProgress(0);
+    setResult(null);
+    setPhase('ready');
+    setMessage(READY_MESSAGE);
+    scheduleScan(200);
+  }, [scheduleScan]);
+
+  const runScan = useCallback(async () => {
+    if (!mountedRef.current || busyRef.current || document.hidden || !document.hasFocus()) return;
+    // มีการ์ดผลเช็กอินกำลังแสดงอยู่ (เช่น เพิ่งสแกน QR) -> ไม่ต้องไปกวาดลายนิ้วมือทับ
+    if (resultShownRef.current) { scheduleScan(1200); return; }
+    busyRef.current = true;
+    setPhase('checking');
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      const response = await scanFingerprint(controller.signal);
+      if (!mountedRef.current) return;
+      setResult(response);
+      const canCheckIn = response.preview?.eligibility?.canCheckIn !== false;
+      setPhase(canCheckIn ? 'success' : 'denied');
+      void playKioskTone(canCheckIn ? 'success' : 'error');
+      setMessage(canCheckIn ? 'เช็กอินสำเร็จ ยินดีต้อนรับค่ะ' : response.preview?.eligibility?.reason ?? 'ไม่สามารถเช็กอินได้');
+      markResultShown();
+      startResultProgress();
+      armResultTimer(6500, clearResult);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      const apiError = error as CheckInApiError;
+      const isTransientCaptureError = [
+        'FINGERPRINT_CAPTURE_FAILED',
+        'FINGERPRINT_CAPTURE_TIMEOUT',
+        'FINGERPRINT_DEVICE_NO_RESULT',
+        'FINGERPRINT_DEVICE_START_FAILED',
+      ].includes(apiError.code ?? '');
+      if (isTransientCaptureError) {
+        if (mountedRef.current) {
+          // ถ้ากำลังโชว์การ์ดผลอยู่ ห้ามลบทิ้ง (อุปกรณ์อ่านนิ้วสะดุดระหว่างนั้นได้)
+          if (resultShownRef.current) { scheduleScan(2500); return; }
+          setResult(null);
+          setPhase('ready');
+          setMessage(READY_MESSAGE);
+          scheduleScan(5000);
+        }
+        return;
+      }
+      if (mountedRef.current) {
+        setResult(null);
+        setPhase('denied');
+        void playKioskTone('error');
+        const isNotRecognized = apiError.code === 'FINGERPRINT_NOT_RECOGNIZED';
+        const isCheckInDenied = apiError.code === 'CHECKIN_NOT_ALLOWED';
+        setMessage(
+          isNotRecognized
+            ? 'ไม่พบลายนิ้วมือในระบบ — ลองวางนิ้วอีกครั้ง'
+            : isCheckInDenied
+              ? `ยืนยันตัวตนแล้ว แต่เช็กอินไม่ได้: ${apiError.message}`
+              : apiError.message || 'สแกนลายนิ้วมือไม่สำเร็จ — ลองใหม่อีกครั้ง',
+        );
+        markResultShown();
+        armResultTimer(4500, clearResult);
+      }
+    } finally {
+      busyRef.current = false;
+      abortRef.current = null;
+    }
+  }, [scheduleScan, startResultProgress, armResultTimer, clearResult, markResultShown]);
+
+  useEffect(() => {
+    const stream = new EventSource(`${apiBaseUrl}/scanner-events/stream`);
+    stream.onmessage = (event) => {
+      try {
+        const payload = JSON.parse(event.data) as {
+          result?: string;
+          checkIn?: { record?: CheckInResponse['checkIn']; preview?: CheckInResponse['preview'] };
+          error?: { message?: string };
+        };
+        if (payload.result === 'accepted' && payload.checkIn?.preview && payload.checkIn.record) {
+          setResult({ preview: payload.checkIn.preview, checkIn: payload.checkIn.record });
+          setPhase('success');
+          setMessage('เช็กอินสำเร็จ ยินดีต้อนรับค่ะ');
+          markResultShown();
+          startResultProgress();
+          void playKioskTone('success');
+          armResultTimer(6500, clearResult);
+        } else if (payload.result === 'rejected') {
+          setPhase('denied');
+          setMessage(payload.error?.message ?? 'QR ไม่ถูกต้องหรือไม่สามารถเช็กอินได้');
+          void playKioskTone('error');
+          markResultShown();
+          armResultTimer(4500, clearResult);
+        }
+      } catch {
+        setPhase('denied');
+        setMessage('อ่านผล QR ไม่สำเร็จ กรุณาลองใหม่');
+      }
+    };
+    return () => stream.close();
+  }, [armResultTimer, clearResult, markResultShown, startResultProgress]);
+
+  useEffect(() => {
+    const pauseScanner = () => {
+      if (nextTimerRef.current) {
+        window.clearTimeout(nextTimerRef.current);
+        nextTimerRef.current = null;
+      }
+      if (document.hidden) {
+        abortRef.current?.abort();
+        abortRef.current = null;
+        busyRef.current = false;
+        // มีการ์ดผลค้างอยู่ -> เก็บไว้ให้ลูกค้าเห็นตอนกลับมา (armResultTimer จะไม่ล้างระหว่างซ่อนจอ)
+        if (mountedRef.current && !resultShownRef.current) {
+          setPhase('ready');
+          setMessage(READY_MESSAGE);
+        }
+      }
+    };
+
+    const resumeScanner = () => {
+      if (!document.hidden && document.hasFocus() && mountedRef.current) {
+        if (resultShownRef.current) {
+          if (Date.now() - resultSetAtRef.current < 90_000) {
+            // กลับมาแสดงผล -> ให้เวลาการ์ดผลเต็มรอบอีกครั้ง
+            resultSetAtRef.current = Date.now();
+            startResultProgress();
+            armResultTimer(6500, clearResult);
+          } else {
+            clearResult();
+            return;
+          }
+        }
+        scheduleScan(250);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) pauseScanner();
+      else resumeScanner();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', resumeScanner);
+    window.addEventListener('pageshow', resumeScanner);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', resumeScanner);
+      window.removeEventListener('pageshow', resumeScanner);
+    };
+  }, [scheduleScan, startResultProgress, armResultTimer, clearResult]);
+
+  useEffect(() => {
+    scheduleScan(250);
+    return () => {
+      if (nextTimerRef.current) window.clearTimeout(nextTimerRef.current);
+    };
+  }, [scheduleScan]);
+
+  useEffect(() => {
+    void enableKioskAudio().catch(() => {
+      // Browser may block autoplay; keep the kiosk UI free of permission prompts.
+    });
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const onFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFullscreen);
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      if (nextTimerRef.current) window.clearTimeout(nextTimerRef.current);
+      if (resultTimerRef.current) window.clearTimeout(resultTimerRef.current);
+      if (resultProgressTimerRef.current) window.clearInterval(resultProgressTimerRef.current);
+      document.removeEventListener('fullscreenchange', onFullscreen);
+    };
+  }, []);
+
+  const closeKiosk = () => {
+    window.close();
+    window.setTimeout(() => {
+      if (!document.hidden) setMessage('กรุณากด Alt + F4 เพื่อปิดหน้า Check-in');
+    }, 150);
+  };
+
+  const enterFullscreen = async () => {
+    try {
+      await enableKioskAudio();
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+    } catch {
+      setMessage('เบราว์เซอร์ไม่อนุญาตโหมดเต็มจอ กรุณากด F11');
+    }
+  };
+
+  const member = result?.preview?.member;
+  const membership = result?.preview?.currentMembership;
+  const isSuccess = phase === 'success';
+  const isDenied = phase === 'denied';
+
+  return (
+    <main className={`customer-kiosk ${isSuccess ? 'is-success' : ''} ${isDenied ? 'is-denied' : ''}`}>
+      <div className="customer-kiosk__glow customer-kiosk__glow--one" />
+      <div className="customer-kiosk__glow customer-kiosk__glow--two" />
+      <header className="customer-kiosk__header">
+        <div className="customer-kiosk__brand"><span className="customer-kiosk__brand-mark">✦</span><span>FITNESS CLUB</span></div>
+        {!isFullscreen && (
+          <div className="customer-kiosk__header-actions">
+            <button className="customer-kiosk__fullscreen" onClick={enterFullscreen}>เปิดเต็มจอ ↗</button>
+            <button className="customer-kiosk__close" onClick={closeKiosk}>ปิดหน้า ×</button>
+          </div>
+        )}
+      </header>
+
+      <section className="customer-kiosk__content" aria-live="polite">
+        <div className={`customer-kiosk__orb ${phase}`}><div className="customer-kiosk__orb-core"><span>{isSuccess ? '✓' : isDenied ? '!' : '◌'}</span></div></div>
+        <p className="customer-kiosk__eyebrow">{isSuccess ? 'WELCOME BACK' : isDenied ? 'CHECK-IN UNAVAILABLE' : 'READY WHEN YOU ARE'}</p>
+        <h1>{message}</h1>
+        {member ? (
+          <>
+            <div className="customer-kiosk__result">
+            <div><span>สมาชิก</span><div className="customer-kiosk__member"><div className="customer-kiosk__member-photo">{member.avatarUrl ? <img src={member.avatarUrl} alt={member.fullName ?? 'สมาชิก'} /> : <span>👤</span>}</div><strong>{member.fullName ?? 'สมาชิก'}</strong></div><small>{member.memberCode ?? ''}</small></div>
+            <div><span>แพ็กเกจ</span><strong>{membership?.package?.packageName ?? 'สมาชิกฟิตเนส'}</strong><small>เข้าใช้ได้ไม่จำกัด</small></div>
+            <div><span>เวลา</span><strong>{formatTime(result?.checkIn?.checkedInAt)}</strong><small>{result?.matchScore == null ? 'ยืนยันด้วยลายนิ้วมือ' : `Match ${result.matchScore}`}</small></div>
+          </div>
+          <div className="customer-kiosk__countdown" aria-label="เวลาที่เหลือก่อนกลับไปสแกน">
+            <div className="customer-kiosk__countdown-label"><span>กำลังแสดงผล</span><strong>{Math.ceil((resultProgress / 100) * 6.5)} วินาที</strong></div>
+            <div className="customer-kiosk__progress-track"><div className="customer-kiosk__progress-fill" style={{ width: `${resultProgress}%` }} /></div>
+          </div>
+          </>
+          ) : <p className="customer-kiosk__hint">พร้อมรับ QR หรือวางนิ้วบนเครื่องอ่าน<br />ระบบจะเช็กอินอัตโนมัติ ไม่ต้องกดปุ่ม</p>}
+      </section>
+      <footer className="customer-kiosk__footer"><span className="customer-kiosk__status-dot" /> เครื่องอ่านพร้อมใช้งาน <span>•</span> {new Date().getFullYear()} Fitness Club</footer>
+    </main>
+  );
+}

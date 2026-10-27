@@ -1,19 +1,59 @@
-import cors from 'cors';
 import express from 'express';
+import cors from 'cors';
+import type { NextFunction, Request, Response } from 'express';
 
 import { env } from './config/env.js';
 import { pingDatabase } from './db/mysql.js';
+import { createMemberRouter } from './modules/members/member.routes.js';
+import { createPackageRouter } from './modules/packages/package.routes.js';
+import { createMembershipRouter } from './modules/memberships/membership.routes.js';
+import { createCheckInRouter } from './modules/checkins/checkin.routes.js';
+import { createFingerprintRouter } from './modules/fingerprints/fingerprint.routes.js';
+import { createScannerRouter } from './modules/scanner/scanner.routes.js';
+import { createQrCodeRouter } from './modules/qrcodes/qr-code.routes.js';
+import { createLineRegistrationRouter } from './modules/line-registration/line-registration.routes.js';
+import { createSettingsRouter } from './modules/settings/settings.routes.js';
 
 export const app = express();
 
-app.use(cors({ origin: env.corsOrigin }));
-app.use(express.json());
+const allowedOrigins = env.corsOrigin
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean)
+  .concat(['http://127.0.0.1:5173']);
 
-app.get('/api/health', (_req, res) => {
+// โดเมน tunnel สาธารณะที่ใช้เทส (ngrok / Tailscale Funnel) — ใช้เฉพาะช่วงพัฒนา
+const ALLOWED_TUNNEL_SUFFIXES = [/\.ngrok-free\.app$/i, /\.ngrok-free\.dev$/i, /\.ts\.net$/i];
+
+const isAllowedOrigin = (origin?: string): boolean => {
+  if (!origin) return true;
+  if (allowedOrigins.includes(origin)) return true;
+  try {
+    const { hostname } = new URL(origin);
+    return ALLOWED_TUNNEL_SUFFIXES.some((suffix) => suffix.test(hostname));
+  } catch {
+    return false;
+  }
+};
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (isAllowedOrigin(origin)) {
+        callback(null, true);
+        return;
+      }
+
+      callback(new Error(`CORS blocked for origin: ${origin}`));
+    },
+  }),
+);
+app.use(express.json({ limit: '10mb' }));
+
+app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'backend' });
 });
 
-app.get('/api/health/db', async (_req, res) => {
+app.get('/api/health/db', async (_req: Request, res: Response) => {
   try {
     await pingDatabase();
     res.json({ status: 'ok', database: 'connected' });
@@ -24,4 +64,26 @@ app.get('/api/health/db', async (_req, res) => {
       message: error instanceof Error ? error.message : 'Unknown database error',
     });
   }
+});
+
+app.use('/api/v1', createMemberRouter());
+app.use('/api/v1', createPackageRouter());
+app.use('/api/v1', createMembershipRouter());
+app.use('/api/v1', createCheckInRouter());
+app.use('/api/v1', createFingerprintRouter());
+app.use('/api/v1', createScannerRouter());
+app.use('/api/v1', createQrCodeRouter());
+app.use('/api/v1', createLineRegistrationRouter());
+app.use('/api/v1', createSettingsRouter());
+
+app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const message = error instanceof Error ? error.message : 'Unknown server error';
+  res.status(500).json({
+    error: {
+      code: 'INTERNAL_SERVER_ERROR',
+      message,
+      details: [],
+      requestId: 'req_unknown',
+    },
+  });
 });
