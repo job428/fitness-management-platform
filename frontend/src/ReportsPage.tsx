@@ -173,6 +173,11 @@ export default function ReportsPage() {
   const summary = data?.summary;
   const hasDailyActivity = (data?.daily ?? []).some((point) => point.checkIns > 0 || point.newMembers > 0);
 
+  const dailyTotal = (data?.daily ?? []).reduce((sum, point) => sum + point.checkIns, 0);
+  const dailyAverage = (data?.daily ?? []).length > 0 ? dailyTotal / (data?.daily ?? []).length : 0;
+  const dayLabelIndexes = pickAxisIndexes((data?.daily ?? []).length, 6);
+  const hourLabelIndexes = pickAxisIndexes((data?.peakHours ?? []).length, 8);
+
   return (
     <div className="space-y-6">
       <header className="flex flex-col gap-4 rounded-[2rem] border border-white/10 bg-slate-900/60 p-6 lg:flex-row lg:items-end lg:justify-between">
@@ -271,64 +276,151 @@ export default function ReportsPage() {
         />
       </section>
 
-      <section className="rounded-[1.5rem] border border-white/10 bg-slate-900/50 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold text-white">เช็กอินรายวัน</h2>
-          <p className="text-xs text-slate-500">
-            {formatThaiDate(range.from)} – {formatThaiDate(range.to)} · สูงสุด {formatNumber(dailyMax)} ครั้ง/วัน
-          </p>
+      <section className="rounded-[1.5rem] border border-white/10 bg-slate-900/50 p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold text-white">เช็กอินรายวัน</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              {formatThaiDate(range.from)} – {formatThaiDate(range.to)}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-full bg-cyan-400/10 px-3 py-1 font-medium text-cyan-200">
+              รวม {formatNumber(dailyTotal)} ครั้ง
+            </span>
+            <span className="rounded-full bg-white/5 px-3 py-1 text-slate-300">
+              เฉลี่ย {dailyAverage.toFixed(1)} ครั้ง/วัน
+            </span>
+            <span className="rounded-full bg-white/5 px-3 py-1 text-slate-400">
+              สูงสุด {formatNumber(dailyMax)}
+            </span>
+          </div>
         </div>
 
         {loading ? (
-          <p className="mt-6 text-sm text-slate-400">กำลังโหลดข้อมูล...</p>
+          <p className="mt-8 text-sm text-slate-400">กำลังโหลดข้อมูล...</p>
         ) : !hasDailyActivity ? (
-          <p className="mt-6 text-sm text-slate-400">ไม่มีข้อมูลในช่วงวันที่นี้</p>
+          <p className="mt-8 text-sm text-slate-400">ไม่มีข้อมูลในช่วงวันที่นี้</p>
         ) : (
-          <div className="mt-5 flex h-48 items-stretch gap-1 overflow-x-auto pb-2">
-            {data?.daily.map((point, index) => {
-              const days = data.daily.length;
-              const step = Math.ceil(days / 6);
-              const showLabel = days <= 14 || index % step === 0 || index === days - 1;
-              return (
-                <div key={point.date} className="group flex h-full min-w-[10px] flex-1 flex-col items-center justify-end gap-2">
-                  <div className="relative flex w-full flex-1 items-end">
-                    <div
-                      className={`w-full rounded-t-md transition ${
-                        point.checkIns > 0 ? 'bg-cyan-400/70 group-hover:bg-cyan-300' : 'bg-transparent'
-                      }`}
-                      style={{ height: point.checkIns > 0 ? `${Math.max(4, (point.checkIns / dailyMax) * 100)}%` : '0%' }}
-                      title={`${point.date} · ${formatNumber(point.checkIns)} ครั้ง`}
-                    />
-                  </div>
-                  <span className="hidden h-3 whitespace-nowrap text-[0.6rem] text-slate-500 sm:block">
-                    {showLabel ? formatThaiDate(point.date) : ''}
-                  </span>
+          <div className="mt-6 flex gap-2 sm:gap-3">
+            <div className="flex h-40 flex-col justify-between pb-1 text-right text-[0.6rem] tabular-nums text-slate-600 sm:h-52">
+              <span>{formatNumber(dailyMax)}</span>
+              <span>{formatNumber(Math.round(dailyMax / 2))}</span>
+              <span>0</span>
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="relative h-40 sm:h-52">
+                <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
+                  <span className="h-px w-full bg-white/[0.07]" />
+                  <span className="h-px w-full bg-white/[0.05]" />
+                  <span className="h-px w-full bg-white/10" />
                 </div>
-              );
-            })}
+
+                <div className="relative flex h-full items-end gap-[3px] sm:gap-1">
+                  {(data?.daily ?? []).map((point) => {
+                    const ratio = dailyMax > 0 ? point.checkIns / dailyMax : 0;
+                    const isPeak = dailyMax > 0 && point.checkIns === dailyMax;
+                    return (
+                      <div key={point.date} className="group relative flex h-full min-w-0 flex-1 items-end">
+                        <div className="absolute inset-x-0 bottom-0 top-0 rounded-sm bg-white/[0.025]" />
+                        <div
+                          className={`relative w-full rounded-t-[4px] transition-all duration-300 ${
+                            point.checkIns === 0
+                              ? 'h-[3px] bg-slate-700/70'
+                              : `bg-gradient-to-t ${
+                                  isPeak
+                                    ? 'from-cyan-500/40 via-cyan-400/75 to-cyan-200'
+                                    : 'from-emerald-600/30 via-cyan-500/60 to-cyan-300/90'
+                                } group-hover:to-white`
+                          }`}
+                          style={point.checkIns > 0 ? { height: `${Math.max(4, ratio * 100)}%` } : undefined}
+                          title={`${formatThaiDate(point.date)} · ${formatNumber(point.checkIns)} ครั้ง`}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="relative mt-2 h-4">
+                {(data?.daily ?? []).map((point, index) =>
+                  dayLabelIndexes.includes(index) ? (
+                    <span
+                      key={point.date}
+                      className="absolute top-0 whitespace-nowrap text-[0.6rem] text-slate-500"
+                      style={labelPosition(index, (data?.daily ?? []).length)}
+                    >
+                      {formatThaiDate(point.date)}
+                    </span>
+                  ) : null,
+                )}
+              </div>
+            </div>
           </div>
         )}
       </section>
 
-      <section className="rounded-[1.5rem] border border-white/10 bg-slate-900/50 p-5">
-        <h2 className="text-lg font-semibold text-white">ช่วงเวลาที่คนเข้าเยอะ</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          ช่วงที่หนาแน่นที่สุด {peakHour.checkIns > 0 ? `${peakHour.hour.toString().padStart(2, '0')}:00 น.` : '—'}
-        </p>
+      <section className="rounded-[1.5rem] border border-white/10 bg-slate-900/50 p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold text-white">ช่วงเวลาที่คนเข้าเยอะ</h2>
+            <p className="mt-1 text-xs text-slate-500">นับจากเวลาเช็กอินจริง ตลอดช่วงวันที่เลือก</p>
+          </div>
+          <span className="w-fit rounded-full bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200">
+            พีค {peakHour.checkIns > 0 ? `${peakHour.hour.toString().padStart(2, '0')}:00 น. · ${formatNumber(peakHour.checkIns)} ครั้ง` : '—'}
+          </span>
+        </div>
 
-        <div className="mt-4 flex h-32 items-stretch gap-1">
-          {(data?.peakHours ?? []).map((point) => (
-            <div key={point.hour} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
-              <div className="flex h-full w-full items-end">
-                <div
-                  className={`w-full rounded-t ${point.checkIns > 0 ? 'bg-emerald-400/70' : 'bg-transparent'}`}
-                  style={{ height: point.checkIns > 0 ? `${Math.max(4, (point.checkIns / hourMax) * 100)}%` : '0%' }}
-                  title={`${point.hour}:00 · ${formatNumber(point.checkIns)} ครั้ง`}
-                />
-              </div>
-              <span className="text-[0.55rem] text-slate-500">{point.hour % 3 === 0 ? point.hour : ''}</span>
+        <div className="mt-6">
+          <div className="relative h-36 sm:h-44">
+            <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
+              <span className="h-px w-full bg-white/[0.06]" />
+              <span className="h-px w-full bg-white/[0.05]" />
+              <span className="h-px w-full bg-white/10" />
             </div>
-          ))}
+
+            <div className="relative flex h-full items-end gap-[2px] sm:gap-1">
+              {(data?.peakHours ?? []).map((point) => {
+                const ratio = hourMax > 0 ? point.checkIns / hourMax : 0;
+                const isPeak = point.checkIns === peakHour.checkIns && point.checkIns > 0;
+                return (
+                  <div key={point.hour} className="group relative flex h-full min-w-0 flex-1 items-end">
+                    <div className="absolute inset-x-0 bottom-0 top-0 rounded-sm bg-white/[0.02]" />
+                    <div
+                      className={`relative w-full rounded-t-[3px] transition-all duration-300 ${
+                        point.checkIns === 0
+                          ? 'h-[3px] bg-slate-700/70'
+                          : `bg-gradient-to-t ${
+                              isPeak
+                                ? 'from-emerald-500/50 via-emerald-400/75 to-emerald-200'
+                                : 'from-emerald-700/25 via-emerald-500/55 to-emerald-300/80'
+                            } group-hover:to-white`
+                      }`}
+                      style={point.checkIns > 0 ? { height: `${Math.max(4, ratio * 100)}%` } : undefined}
+                      title={`${point.hour.toString().padStart(2, '0')}:00 น. · ${formatNumber(point.checkIns)} ครั้ง`}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="relative mt-2 h-4">
+            {(data?.peakHours ?? []).map((point, index) =>
+              hourLabelIndexes.includes(index) ? (
+                <span
+                  key={point.hour}
+                  className={`absolute top-0 whitespace-nowrap text-[0.6rem] tabular-nums ${
+                    point.hour === peakHour.hour && peakHour.checkIns > 0 ? 'text-emerald-200' : 'text-slate-500'
+                  }`}
+                  style={labelPosition(index, (data?.peakHours ?? []).length)}
+                >
+                  {point.hour.toString().padStart(2, '0')}
+                </span>
+              ) : null,
+            )}
+          </div>
         </div>
       </section>
 
@@ -365,6 +457,26 @@ export default function ReportsPage() {
       </section>
     </div>
   );
+}
+
+function pickAxisIndexes(count: number, maxLabels: number): number[] {
+  if (count <= 0) return [];
+  if (count <= maxLabels) return Array.from({ length: count }, (_, index) => index);
+  const step = Math.ceil(count / (maxLabels - 1));
+  const indexes: number[] = [];
+  for (let index = 0; index < count; index += step) {
+    indexes.push(index);
+  }
+  if (indexes[indexes.length - 1] !== count - 1) {
+    indexes.push(count - 1);
+  }
+  return indexes;
+}
+
+function labelPosition(index: number, count: number): { left: string; transform: string } {
+  const percent = ((index + 0.5) / Math.max(1, count)) * 100;
+  const transform = percent < 10 ? 'translateX(-30%)' : percent > 90 ? 'translateX(-70%)' : 'translateX(-50%)';
+  return { left: `${percent}%`, transform };
 }
 
 function StatCard({
