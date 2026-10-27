@@ -81,7 +81,7 @@ export function CheckInPage() {
 
   const todayCount = todayItems.length;
   const uniqueMembers = useMemo(() => new Set(todayItems.map((item) => item.memberId)).size, [todayItems]);
-  const lastScanLabel = lastActivity ? formatTime(lastActivity.toISOString()) : '—';
+  const lastScanLabel = lastActivity ? formatTime(lastActivity.toISOString()) : 'N/A';
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
