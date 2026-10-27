@@ -35,6 +35,28 @@ type ReportOverview = {
   peakHours: HourPoint[];
 };
 
+type FinanceEntryType = 'income' | 'expense';
+
+type FinanceEntry = {
+  id: number;
+  type: FinanceEntryType;
+  category: string;
+  title: string;
+  amount: number;
+  entryDate: string;
+  note: string | null;
+  createdAt: string;
+};
+
+type FinancePayload = {
+  range: { from: string; to: string };
+  summary: { income: number; expense: number; profit: number; entryCount: number };
+  entries: FinanceEntry[];
+};
+
+const INCOME_CATEGORIES = ['ค่าสมัคร', 'ค่าแพ็กเกจ', 'ขายสินค้า', 'ค่าอาหารเสริม', 'อื่น ๆ'];
+const EXPENSE_CATEGORIES = ['ค่าน้ำค่าไฟ', 'ค่าเช่า', 'เงินเดือน', 'อุปกรณ์', 'ซ่อมบำรุง', 'การตลาด', 'อื่น ๆ'];
+
 type ExportType = 'checkins' | 'members' | 'revenue';
 
 type PresetKey = '7d' | '30d' | 'month' | 'lastMonth' | 'custom';
@@ -173,6 +195,121 @@ export default function ReportsPage() {
   const summary = data?.summary;
   const hasDailyActivity = (data?.daily ?? []).some((point) => point.checkIns > 0 || point.newMembers > 0);
 
+  const [finance, setFinance] = useState<FinancePayload | null>(null);
+  const [financeLoading, setFinanceLoading] = useState(true);
+  const [formOpen, setFormOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [draft, setDraft] = useState({
+    type: 'income' as FinanceEntryType,
+    category: 'ค่าสมัคร',
+    title: '',
+    amount: '',
+    date: toIsoDay(new Date()),
+    note: '',
+  });
+
+  const loadFinance = useCallback(async () => {
+    setFinanceLoading(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/finance?from=${range.from}&to=${range.to}`);
+      const payload = await response.json();
+      if (!response.ok) {
+        throw new Error(payload?.error?.message ?? 'โหลดข้อมูลรายรับ-รายจ่ายไม่สำเร็จ');
+      }
+      setFinance(payload.data as FinancePayload);
+    } catch (caught) {
+      setFinance(null);
+      setError(caught instanceof Error ? caught.message : 'โหลดข้อมูลรายรับ-รายจ่ายไม่สำเร็จ');
+    } finally {
+      setFinanceLoading(false);
+    }
+  }, [range.from, range.to]);
+
+  useEffect(() => {
+    void loadFinance();
+  }, [loadFinance]);
+
+  const openForm = (type: FinanceEntryType) => {
+    setFormError(null);
+    setDraft({
+      type,
+      category: type === 'income' ? 'ค่าสมัคร' : 'ค่าน้ำค่าไฟ',
+      title: '',
+      amount: '',
+      date: range.to,
+      note: '',
+    });
+    setFormOpen(true);
+  };
+
+  const handleSaveEntry = async () => {
+    setFormError(null);
+    const amount = Number(draft.amount);
+    if (!draft.title.trim()) {
+      setFormError('กรุณาระบุชื่อรายการ');
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setFormError('จำนวนเงินต้องมากกว่า 0');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/finance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: draft.type,
+          category: draft.category,
+          title: draft.title.trim(),
+          amount: Math.round(amount),
+          date: draft.date,
+          note: draft.note.trim() || undefined,
+        }),
+      });
+      const payload = await response.json();
+      if (!response.ok) {
+        throw new Error(payload?.error?.message ?? 'บันทึกรายการไม่สำเร็จ');
+      }
+
+      setFormOpen(false);
+      setDraft((prev) => ({ ...prev, title: '', amount: '', note: '' }));
+      await loadFinance();
+    } catch (caught) {
+      setFormError(caught instanceof Error ? caught.message : 'บันทึกรายการไม่สำเร็จ');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteEntry = async (entry: FinanceEntry) => {
+    setDeletingId(entry.id);
+    try {
+      const response = await fetch(`${API_BASE_URL}/finance/${entry.id}`, { method: 'DELETE' });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error?.message ?? 'ลบรายการไม่สำเร็จ');
+      }
+      setFinance((prev) =>
+        prev ? { ...prev, entries: prev.entries.filter((item) => item.id !== entry.id) } : prev,
+      );
+      await loadFinance();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'ลบรายการไม่สำเร็จ');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const manualIncome = finance?.summary.income ?? 0;
+  const manualExpense = finance?.summary.expense ?? 0;
+  const packageRevenue = summary?.revenue ?? 0;
+  const totalIncome = packageRevenue + manualIncome;
+  const netProfit = totalIncome - manualExpense;
+
   const dailyTotal = (data?.daily ?? []).reduce((sum, point) => sum + point.checkIns, 0);
   const dailyAverage = (data?.daily ?? []).length > 0 ? dailyTotal / (data?.daily ?? []).length : 0;
   const dayLabelIndexes = pickAxisIndexes((data?.daily ?? []).length, 6);
@@ -274,6 +411,255 @@ export default function ReportsPage() {
           unit="คน"
           tone="slate"
         />
+      </section>
+
+      <section className="rounded-[1.5rem] border border-white/10 bg-slate-900/50 p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold text-white">รายรับ–รายจ่าย</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              รายรับรวม = รายได้จากแพ็กเกจ + รายรับที่บันทึกเอง
+            </p>
+          </div>
+          {!formOpen && (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => openForm('income')}
+                className="rounded-2xl border border-emerald-400/40 bg-emerald-400/10 px-4 py-2 text-sm text-emerald-100 transition hover:bg-emerald-400/20"
+              >
+                + รายรับ
+              </button>
+              <button
+                type="button"
+                onClick={() => openForm('expense')}
+                className="rounded-2xl border border-rose-400/40 bg-rose-400/10 px-4 py-2 text-sm text-rose-100 transition hover:bg-rose-400/20"
+              >
+                + รายจ่าย
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <div className="rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.07] px-4 py-3">
+            <p className="text-[0.65rem] uppercase tracking-[0.25em] text-emerald-200/70">รายรับรวม</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-emerald-100">฿{formatMoney(totalIncome)}</p>
+            <p className="mt-1 text-[0.7rem] text-slate-400">
+              แพ็กเกจ ฿{formatMoney(packageRevenue)} · บันทึกเอง ฿{formatMoney(manualIncome)}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-rose-400/20 bg-rose-400/[0.07] px-4 py-3">
+            <p className="text-[0.65rem] uppercase tracking-[0.25em] text-rose-200/70">รายจ่าย</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-rose-100">฿{formatMoney(manualExpense)}</p>
+            <p className="mt-1 text-[0.7rem] text-slate-400">รวม {formatNumber(finance?.summary.entryCount ?? 0)} รายการ (รับ+จ่าย)</p>
+          </div>
+          <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
+            <p className="text-[0.65rem] uppercase tracking-[0.25em] text-slate-400">กำไรสุทธิ</p>
+            <p
+              className={`mt-1 text-2xl font-semibold tabular-nums ${
+                netProfit >= 0 ? 'text-cyan-100' : 'text-amber-200'
+              }`}
+            >
+              ฿{formatMoney(netProfit)}
+            </p>
+            <p className="mt-1 text-[0.7rem] text-slate-400">รายรับรวม − รายจ่าย</p>
+          </div>
+        </div>
+
+        {formOpen && (
+          <div className="mt-4 rounded-2xl border border-white/10 bg-slate-950/50 p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {(['income', 'expense'] as FinanceEntryType[]).map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      type,
+                      category: (type === 'income' ? INCOME_CATEGORIES[0] : EXPENSE_CATEGORIES[0]) ?? 'อื่น ๆ',
+                    }))
+                  }
+                  className={`rounded-xl px-4 py-2 text-sm transition ${
+                    draft.type === type
+                      ? type === 'income'
+                        ? 'bg-emerald-400/20 text-emerald-100 ring-1 ring-emerald-400/50'
+                        : 'bg-rose-400/20 text-rose-100 ring-1 ring-rose-400/50'
+                      : 'bg-white/5 text-slate-400 hover:bg-white/10'
+                  }`}
+                >
+                  {type === 'income' ? 'รายรับ' : 'รายจ่าย'}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="flex flex-col gap-1 text-xs text-slate-400">
+                ชื่อรายการ
+                <input
+                  value={draft.title}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, title: event.target.value }))}
+                  placeholder={draft.type === 'income' ? 'เช่น ค่าสมัครสมาชิกใหม่' : 'เช่น ค่าไฟเดือนตุลา'}
+                  className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400/60"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-slate-400">
+                หมวดหมู่
+                <select
+                  value={draft.category}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, category: event.target.value }))}
+                  className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400/60"
+                >
+                  {(draft.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((category) => (
+                    <option key={category} value={category}>
+                      {category}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-slate-400">
+                จำนวนเงิน (บาท)
+                <input
+                  value={draft.amount}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, amount: event.target.value }))}
+                  inputMode="numeric"
+                  placeholder="0"
+                  className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 text-sm tabular-nums text-white outline-none focus:border-cyan-400/60"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-slate-400">
+                วันที่
+                <input
+                  type="date"
+                  value={draft.date}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, date: event.target.value }))}
+                  className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400/60"
+                />
+              </label>
+            </div>
+
+            <label className="mt-3 flex flex-col gap-1 text-xs text-slate-400">
+              หมายเหตุ (ไม่บังคับ)
+              <input
+                value={draft.note}
+                onChange={(event) => setDraft((prev) => ({ ...prev, note: event.target.value }))}
+                className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400/60"
+              />
+            </label>
+
+            {formError && <p className="mt-3 text-sm text-rose-300">{formError}</p>}
+
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSaveEntry()}
+                disabled={saving}
+                className="rounded-2xl bg-cyan-400/20 px-4 py-2 text-sm font-medium text-cyan-100 ring-1 ring-cyan-400/50 transition hover:bg-cyan-400/30 disabled:opacity-50"
+              >
+                {saving ? 'กำลังบันทึก...' : 'บันทึก'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFormOpen(false);
+                  setFormError(null);
+                }}
+                className="rounded-2xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-slate-300 transition hover:bg-white/10"
+              >
+                ยกเลิก
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="mt-4 space-y-2 sm:hidden">
+          {financeLoading ? (
+            <p className="py-2 text-sm text-slate-400">กำลังโหลดรายการ...</p>
+          ) : (finance?.entries ?? []).length === 0 ? (
+            <p className="py-2 text-sm text-slate-400">ยังไม่มีรายการที่บันทึกเองในช่วงนี้</p>
+          ) : (
+            (finance?.entries ?? []).map((entry) => (
+              <div key={entry.id} className="rounded-2xl border border-white/10 bg-slate-950/40 px-4 py-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-white">{entry.title}</p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {formatThaiDate(entry.entryDate)} · {entry.category}
+                    </p>
+                    {entry.note && <p className="mt-1 text-xs text-slate-500">{entry.note}</p>}
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-2">
+                    <span
+                      className={`text-sm font-semibold tabular-nums ${
+                        entry.type === 'income' ? 'text-emerald-200' : 'text-rose-200'
+                      }`}
+                    >
+                      {entry.type === 'income' ? '+' : '−'}฿{formatMoney(entry.amount)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteEntry(entry)}
+                      disabled={deletingId === entry.id}
+                      className="rounded-xl border border-white/10 px-3 py-1 text-xs text-slate-400 transition hover:border-rose-400/40 hover:text-rose-200 disabled:opacity-40"
+                    >
+                      {deletingId === entry.id ? '...' : 'ลบ'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="mt-4 hidden overflow-x-auto sm:block">
+          {financeLoading ? (
+            <p className="py-4 text-sm text-slate-400">กำลังโหลดรายการ...</p>
+          ) : (finance?.entries ?? []).length === 0 ? (
+            <p className="py-4 text-sm text-slate-400">ยังไม่มีรายการที่บันทึกเองในช่วงนี้</p>
+          ) : (
+            <table className="w-full min-w-[560px] text-left text-sm">
+              <thead className="text-xs uppercase tracking-[0.2em] text-slate-500">
+                <tr>
+                  <th className="pb-3 font-normal">วันที่</th>
+                  <th className="pb-3 font-normal">รายการ</th>
+                  <th className="pb-3 font-normal">หมวดหมู่</th>
+                  <th className="pb-3 text-right font-normal">จำนวน (บาท)</th>
+                  <th className="pb-3" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {(finance?.entries ?? []).map((entry) => (
+                  <tr key={entry.id}>
+                    <td className="py-3 text-slate-400">{formatThaiDate(entry.entryDate)}</td>
+                    <td className="py-3">
+                      <span className="text-slate-200">{entry.title}</span>
+                      {entry.note && <p className="text-xs text-slate-500">{entry.note}</p>}
+                    </td>
+                    <td className="py-3 text-slate-400">{entry.category}</td>
+                    <td
+                      className={`py-3 text-right tabular-nums ${
+                        entry.type === 'income' ? 'text-emerald-200' : 'text-rose-200'
+                      }`}
+                    >
+                      {entry.type === 'income' ? '+' : '−'}฿{formatMoney(entry.amount)}
+                    </td>
+                    <td className="py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteEntry(entry)}
+                        disabled={deletingId === entry.id}
+                        className="rounded-xl border border-white/10 px-3 py-1 text-xs text-slate-400 transition hover:border-rose-400/40 hover:text-rose-200 disabled:opacity-40"
+                      >
+                        {deletingId === entry.id ? '...' : 'ลบ'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
       </section>
 
       <section className="rounded-[1.5rem] border border-white/10 bg-slate-900/50 p-5 sm:p-6">
