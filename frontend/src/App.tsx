@@ -981,8 +981,8 @@ function AppLayout({ children }: { children: ReactNode }) {
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-10 border-b border-white/10 bg-slate-950/90 backdrop-blur">
-            <div className="flex items-center gap-4 px-5 py-4 lg:px-8">
-              <div className="flex items-center gap-3 lg:hidden">
+            <div className="flex items-center gap-3 px-4 py-3 sm:gap-4 sm:px-5 sm:py-4 lg:px-8">
+              <div className="flex min-w-0 items-center gap-3 lg:hidden">
                 <button
                   type="button"
                   aria-label="เปิดเมนู"
@@ -991,10 +991,12 @@ function AppLayout({ children }: { children: ReactNode }) {
                 >
                   ☰
                 </button>
-                <div>
-                  <p className="text-xs uppercase tracking-[0.3em] text-cyan-300">Fitness Platform</p>
+                <div className="min-w-0">
+                  <p className="hidden text-xs uppercase tracking-[0.3em] text-cyan-300 sm:block">
+                    Fitness Platform
+                  </p>
 
-                  <p className="text-sm font-semibold text-white">Management Hub</p>
+                  <p className="truncate text-sm font-semibold text-white">Management Hub</p>
                 </div>
               </div>
 
@@ -1016,8 +1018,8 @@ function AppLayout({ children }: { children: ReactNode }) {
                 </label>
               </div>
 
-              <div className="ml-auto flex items-center gap-3">
-                <button className="rounded-2xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-slate-200 transition hover:bg-white/10">
+              <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+                <button className="whitespace-nowrap rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-200 transition hover:bg-white/10 sm:px-4 sm:text-sm">
                   ตัวกรอง
                 </button>
 

@@ -161,7 +161,7 @@ export function CheckInPage() {
             จอสำหรับแอดมิน — แสดงผลการสแกนจากเครื่องสแกนแบบเรียลไทม์ ไม่ต้องกดอะไร
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-right">
             <p className="text-[0.65rem] uppercase tracking-[0.25em] text-slate-500">เวลาปัจจุบัน</p>
             <p className="mt-1 text-xl font-semibold tabular-nums text-white">
@@ -175,10 +175,12 @@ export function CheckInPage() {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
         <StatCard label="เช็กอินวันนี้" value={`${todayCount}`} unit="ครั้ง" tone="cyan" />
         <StatCard label="สมาชิกที่มา" value={`${uniqueMembers}`} unit="คน" tone="emerald" />
-        <StatCard label="สแกนล่าสุด" value={lastScanLabel} unit="น." tone="slate" />
+        <div className="col-span-2 sm:col-span-1">
+          <StatCard label="สแกนล่าสุด" value={lastScanLabel} unit={lastActivity ? 'น.' : ''} tone="slate" />
+        </div>
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
@@ -291,10 +293,10 @@ function StatCard({ label, value, unit, tone }: { label: string; value: string; 
   const toneClass =
     tone === 'cyan' ? 'text-cyan-300' : tone === 'emerald' ? 'text-emerald-300' : 'text-white';
   return (
-    <div className="rounded-[1.5rem] border border-white/10 bg-slate-900/60 px-5 py-4">
-      <p className="text-xs uppercase tracking-[0.25em] text-slate-500">{label}</p>
+    <div className="rounded-[1.5rem] border border-white/10 bg-slate-900/60 px-4 py-3 sm:px-5 sm:py-4">
+      <p className="text-[0.65rem] uppercase tracking-[0.25em] text-slate-500 sm:text-xs">{label}</p>
       <p className="mt-2 flex items-baseline gap-2">
-        <span className={`text-3xl font-semibold tabular-nums ${toneClass}`}>{value}</span>
+        <span className={`text-2xl font-semibold tabular-nums sm:text-3xl ${toneClass}`}>{value}</span>
         <span className="text-sm text-slate-500">{unit}</span>
       </p>
     </div>
