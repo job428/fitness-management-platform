@@ -244,6 +244,28 @@ export default function ReportsPage() {
     setFormOpen(true);
   };
 
+  const closeForm = () => {
+    setFormOpen(false);
+    setFormError(null);
+  };
+
+  useEffect(() => {
+    if (!formOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setFormOpen(false);
+        setFormError(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [formOpen]);
+
   const handleSaveEntry = async () => {
     setFormError(null);
     const amount = Number(draft.amount);
@@ -421,24 +443,22 @@ export default function ReportsPage() {
               รายรับรวม = รายได้จากแพ็กเกจ + รายรับที่บันทึกเอง
             </p>
           </div>
-          {!formOpen && (
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => openForm('income')}
-                className="rounded-2xl border border-emerald-400/40 bg-emerald-400/10 px-4 py-2 text-sm text-emerald-100 transition hover:bg-emerald-400/20"
-              >
-                + รายรับ
-              </button>
-              <button
-                type="button"
-                onClick={() => openForm('expense')}
-                className="rounded-2xl border border-rose-400/40 bg-rose-400/10 px-4 py-2 text-sm text-rose-100 transition hover:bg-rose-400/20"
-              >
-                + รายจ่าย
-              </button>
-            </div>
-          )}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => openForm('income')}
+              className="rounded-2xl border border-emerald-400/40 bg-emerald-400/10 px-4 py-2 text-sm text-emerald-100 transition hover:bg-emerald-400/20"
+            >
+              + รายรับ
+            </button>
+            <button
+              type="button"
+              onClick={() => openForm('expense')}
+              className="rounded-2xl border border-rose-400/40 bg-rose-400/10 px-4 py-2 text-sm text-rose-100 transition hover:bg-rose-400/20"
+            >
+              + รายจ่าย
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -466,112 +486,6 @@ export default function ReportsPage() {
             <p className="mt-1 text-[0.7rem] text-slate-400">รายรับรวม − รายจ่าย</p>
           </div>
         </div>
-
-        {formOpen && (
-          <div className="mt-4 rounded-2xl border border-white/10 bg-slate-950/50 p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              {(['income', 'expense'] as FinanceEntryType[]).map((type) => (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      type,
-                      category: (type === 'income' ? INCOME_CATEGORIES[0] : EXPENSE_CATEGORIES[0]) ?? 'อื่น ๆ',
-                    }))
-                  }
-                  className={`rounded-xl px-4 py-2 text-sm transition ${
-                    draft.type === type
-                      ? type === 'income'
-                        ? 'bg-emerald-400/20 text-emerald-100 ring-1 ring-emerald-400/50'
-                        : 'bg-rose-400/20 text-rose-100 ring-1 ring-rose-400/50'
-                      : 'bg-white/5 text-slate-400 hover:bg-white/10'
-                  }`}
-                >
-                  {type === 'income' ? 'รายรับ' : 'รายจ่าย'}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
-                ชื่อรายการ
-                <input
-                  value={draft.title}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, title: event.target.value }))}
-                  placeholder={draft.type === 'income' ? 'เช่น ค่าสมัครสมาชิกใหม่' : 'เช่น ค่าไฟเดือนตุลา'}
-                  className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400/60"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
-                หมวดหมู่
-                <select
-                  value={draft.category}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, category: event.target.value }))}
-                  className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400/60"
-                >
-                  {(draft.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((category) => (
-                    <option key={category} value={category}>
-                      {category}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
-                จำนวนเงิน (บาท)
-                <input
-                  value={draft.amount}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, amount: event.target.value }))}
-                  inputMode="numeric"
-                  placeholder="0"
-                  className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 text-sm tabular-nums text-white outline-none focus:border-cyan-400/60"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
-                วันที่
-                <input
-                  type="date"
-                  value={draft.date}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, date: event.target.value }))}
-                  className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400/60"
-                />
-              </label>
-            </div>
-
-            <label className="mt-3 flex flex-col gap-1 text-xs text-slate-400">
-              หมายเหตุ (ไม่บังคับ)
-              <input
-                value={draft.note}
-                onChange={(event) => setDraft((prev) => ({ ...prev, note: event.target.value }))}
-                className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400/60"
-              />
-            </label>
-
-            {formError && <p className="mt-3 text-sm text-rose-300">{formError}</p>}
-
-            <div className="mt-4 flex gap-2">
-              <button
-                type="button"
-                onClick={() => void handleSaveEntry()}
-                disabled={saving}
-                className="rounded-2xl bg-cyan-400/20 px-4 py-2 text-sm font-medium text-cyan-100 ring-1 ring-cyan-400/50 transition hover:bg-cyan-400/30 disabled:opacity-50"
-              >
-                {saving ? 'กำลังบันทึก...' : 'บันทึก'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setFormOpen(false);
-                  setFormError(null);
-                }}
-                className="rounded-2xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-slate-300 transition hover:bg-white/10"
-              >
-                ยกเลิก
-              </button>
-            </div>
-          </div>
-        )}
 
         <div className="mt-4 space-y-2 sm:hidden">
           {financeLoading ? (
@@ -841,6 +755,152 @@ export default function ReportsPage() {
           </table>
         </div>
       </section>
+
+      {formOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 backdrop-blur-sm sm:items-center sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={draft.type === 'income' ? 'บันทึกรายรับ' : 'บันทึกรายจ่าย'}
+          onClick={closeForm}
+        >
+          <div
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-[1.75rem] border border-white/10 bg-slate-900 p-5 shadow-2xl sm:rounded-[1.75rem] sm:p-6 [scrollbar-width:thin]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-white">
+                  {draft.type === 'income' ? 'บันทึกรายรับ' : 'บันทึกรายจ่าย'}
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  {draft.type === 'income'
+                    ? 'เช่น ค่าสมัคร ค่าแพ็กเกจ หรือขายสินค้า'
+                    : 'เช่น ค่าไฟ ค่าเช่า เงินเดือน หรือซื้ออุปกรณ์'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeForm}
+                aria-label="ปิด"
+                className="-mr-1 -mt-1 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-sm text-slate-400 transition hover:bg-white/10 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2 rounded-2xl border border-white/10 bg-slate-950/40 p-1">
+              {(['income', 'expense'] as FinanceEntryType[]).map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      type,
+                      category: (type === 'income' ? INCOME_CATEGORIES[0] : EXPENSE_CATEGORIES[0]) ?? 'อื่น ๆ',
+                    }))
+                  }
+                  className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
+                    draft.type === type
+                      ? type === 'income'
+                        ? 'bg-emerald-400/20 text-emerald-100 ring-1 ring-emerald-400/50'
+                        : 'bg-rose-400/20 text-rose-100 ring-1 ring-rose-400/50'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {type === 'income' ? 'รายรับ' : 'รายจ่าย'}
+                </button>
+              ))}
+            </div>
+
+            <label className="mt-4 flex flex-col gap-1.5 text-xs text-slate-400">
+              จำนวนเงิน (บาท)
+              <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-slate-950/60 px-4 py-2.5 focus-within:border-cyan-400/60">
+                <span className="text-2xl text-slate-500">฿</span>
+                <input
+                  value={draft.amount}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, amount: event.target.value }))}
+                  inputMode="numeric"
+                  placeholder="0"
+                  autoFocus
+                  className="w-full bg-transparent text-2xl font-semibold tabular-nums text-white outline-none placeholder:text-slate-600"
+                />
+              </div>
+            </label>
+
+            <label className="mt-4 flex flex-col gap-1.5 text-xs text-slate-400">
+              ชื่อรายการ
+              <input
+                value={draft.title}
+                onChange={(event) => setDraft((prev) => ({ ...prev, title: event.target.value }))}
+                placeholder={draft.type === 'income' ? 'เช่น ค่าสมัครสมาชิกใหม่' : 'เช่น ค่าไฟเดือนตุลา'}
+                className="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2.5 text-sm text-white outline-none focus:border-cyan-400/60"
+              />
+            </label>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-1.5 text-xs text-slate-400">
+                หมวดหมู่
+                <select
+                  value={draft.category}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, category: event.target.value }))}
+                  className="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2.5 text-sm text-white outline-none focus:border-cyan-400/60"
+                >
+                  {(draft.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((category) => (
+                    <option key={category} value={category}>
+                      {category}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1.5 text-xs text-slate-400">
+                วันที่
+                <input
+                  type="date"
+                  value={draft.date}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, date: event.target.value }))}
+                  className="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2.5 text-sm text-white outline-none focus:border-cyan-400/60"
+                />
+              </label>
+            </div>
+
+            <label className="mt-4 flex flex-col gap-1.5 text-xs text-slate-400">
+              หมายเหตุ (ไม่บังคับ)
+              <input
+                value={draft.note}
+                onChange={(event) => setDraft((prev) => ({ ...prev, note: event.target.value }))}
+                placeholder="รายละเอียดเพิ่มเติม"
+                className="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2.5 text-sm text-white outline-none focus:border-cyan-400/60"
+              />
+            </label>
+
+            {formError && <p className="mt-3 text-sm text-rose-300">{formError}</p>}
+
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSaveEntry()}
+                disabled={saving}
+                className={`flex-1 rounded-2xl px-4 py-3 text-sm font-semibold ring-1 transition disabled:opacity-50 ${
+                  draft.type === 'income'
+                    ? 'bg-emerald-400/20 text-emerald-100 ring-emerald-400/50 hover:bg-emerald-400/30'
+                    : 'bg-rose-400/20 text-rose-100 ring-rose-400/50 hover:bg-rose-400/30'
+                }`}
+              >
+                {saving ? 'กำลังบันทึก...' : draft.type === 'income' ? 'บันทึกรายรับ' : 'บันทึกรายจ่าย'}
+              </button>
+              <button
+                type="button"
+                onClick={closeForm}
+                className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-slate-300 transition hover:bg-white/10"
+              >
+                ยกเลิก
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
