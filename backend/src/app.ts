@@ -13,6 +13,7 @@ import { createScannerRouter } from './modules/scanner/scanner.routes.js';
 import { createQrCodeRouter } from './modules/qrcodes/qr-code.routes.js';
 import { createLineRegistrationRouter } from './modules/line-registration/line-registration.routes.js';
 import { createSettingsRouter } from './modules/settings/settings.routes.js';
+import { createReportRouter } from './modules/reports/report.routes.js';
 
 export const app = express();
 
@@ -75,6 +76,7 @@ app.use('/api/v1', createScannerRouter());
 app.use('/api/v1', createQrCodeRouter());
 app.use('/api/v1', createLineRegistrationRouter());
 app.use('/api/v1', createSettingsRouter());
+app.use('/api/v1', createReportRouter());
 
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   const message = error instanceof Error ? error.message : 'Unknown server error';

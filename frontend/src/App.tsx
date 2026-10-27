@@ -12,6 +12,7 @@ import LineRegisterPage from './LineRegisterPage';
 import LineCheckInPage from './LineCheckInPage';
 import LinePaymentReviewPage from './LinePaymentReviewPage';
 import SettingsPage from './SettingsPage';
+import ReportsPage from './ReportsPage';
 import { playNotificationChime, unlockNotificationSound } from './notification-sound';
 
 type MemberStatus = 'Active' | 'Paused' | 'Expired' | 'Deleted';
@@ -3111,7 +3112,7 @@ export default function App() {
         <Route path="/liff/checkin" element={<LineCheckInPage />} />
         <Route path="/line-payments" element={<LinePaymentReviewPage />} />
 
-        <Route path="/reports" element={<PlaceholderPage title="รายงาน" />} />
+        <Route path="/reports" element={<ReportsPage />} />
 
         <Route path="/settings" element={<SettingsPage />} />
 
