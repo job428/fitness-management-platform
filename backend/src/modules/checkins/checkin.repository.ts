@@ -21,6 +21,7 @@ export interface CheckInRow extends RowDataPacket {
   status: 'CheckedIn';
   remaining_visits_after: number | null;
   remark: string | null;
+  avatar_url: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -40,6 +41,7 @@ function mapRow(row: CheckInRow): CheckInHistoryItem {
     status: row.status,
     remainingVisitsAfter: row.remaining_visits_after,
     remark: row.remark ?? '',
+    avatarUrl: row.avatar_url ?? '',
     createdAt: typeof row.created_at === 'string' ? row.created_at : row.created_at.toISOString(),
     updatedAt: typeof row.updated_at === 'string' ? row.updated_at : row.updated_at.toISOString(),
   };
@@ -129,6 +131,7 @@ export class CheckInRepository {
         status,
         remaining_visits_after,
         remark,
+        (SELECT m.avatar_url FROM members m WHERE m.id = check_ins.member_id) AS avatar_url,
         created_at,
         updated_at
       FROM check_ins
@@ -181,6 +184,7 @@ export class CheckInRepository {
         status,
         remaining_visits_after,
         remark,
+        (SELECT m.avatar_url FROM members m WHERE m.id = check_ins.member_id) AS avatar_url,
         created_at,
         updated_at
       FROM check_ins
@@ -224,6 +228,7 @@ export class CheckInRepository {
         status,
         remaining_visits_after,
         remark,
+        (SELECT m.avatar_url FROM members m WHERE m.id = check_ins.member_id) AS avatar_url,
         created_at,
         updated_at
       FROM check_ins

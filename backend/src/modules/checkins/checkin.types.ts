@@ -60,6 +60,7 @@ export interface CheckInHistoryItem {
   checkedInAt: string;
   status: 'CheckedIn';
   remainingVisitsAfter: number | null;
+  avatarUrl: string;
   remark: string;
   createdAt: string;
   updatedAt: string;

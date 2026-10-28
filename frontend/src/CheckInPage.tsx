@@ -29,6 +29,7 @@ type CheckInItem = {
   checkedInAt: string;
   status: string;
   remainingVisitsAfter: number | null;
+  avatarUrl?: string;
 };
 
 type CheckInListResponse = {
@@ -41,7 +42,7 @@ type ScanEvent = {
   checkIn?: {
     record: CheckInItem;
     preview: {
-      member: { id: string; memberCode: string; fullName: string; branch: string };
+      member: { id: string; memberCode: string; fullName: string; branch: string; avatarUrl?: string };
       currentMembership: null | {
         package: { packageName: string; isUnlimited: boolean };
         remainingVisits: number | null;
@@ -70,6 +71,7 @@ function startOfToday(): number {
 export function CheckInPage() {
   const [state, setState] = useState<ScanState>('idle');
   const [current, setCurrent] = useState<CheckInItem | null>(null);
+  const [currentAvatar, setCurrentAvatar] = useState('');
   const [currentUnlimited, setCurrentUnlimited] = useState(false);
   const [currentRemaining, setCurrentRemaining] = useState<number | null>(null);
   const [message, setMessage] = useState('');
@@ -121,6 +123,7 @@ export function CheckInPage() {
         if (payload.result === 'accepted' && payload.checkIn?.record) {
           const item = payload.checkIn.record;
           setCurrent(item);
+          setCurrentAvatar(payload.checkIn.preview?.member?.avatarUrl || item.avatarUrl || '');
           setCurrentUnlimited(Boolean(payload.checkIn.preview?.currentMembership?.package?.isUnlimited));
           setCurrentRemaining(
             item.remainingVisitsAfter ?? payload.checkIn.preview?.currentMembership?.remainingVisits ?? null,
@@ -217,11 +220,14 @@ export function CheckInPage() {
                 <span className="ml-auto text-sm tabular-nums text-emerald-200">{formatTime(current.checkedInAt)}</span>
               </div>
 
-              <div className="mt-6 flex flex-col gap-1">
-                <p className="text-3xl font-semibold text-white">{current.memberName}</p>
-                <p className="text-sm text-emerald-100/80">
-                  {current.memberCode} · สาขา {current.branch}
-                </p>
+              <div className="mt-6 flex items-center gap-4">
+                <MemberAvatar name={current.memberName} src={currentAvatar} size="lg" />
+                <div className="min-w-0">
+                  <p className="truncate text-3xl font-semibold text-white">{current.memberName}</p>
+                  <p className="mt-1 truncate text-sm text-emerald-100/80">
+                    {current.memberCode} · สาขา {current.branch}
+                  </p>
+                </div>
               </div>
 
               <div className="mt-6 grid gap-3 sm:grid-cols-2">
@@ -277,6 +283,7 @@ export function CheckInPage() {
             ) : (
               todayItems.slice(0, 8).map((item) => (
                 <div key={item.id} className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] px-4 py-3">
+                  <MemberAvatar name={item.memberName} src={item.avatarUrl} />
                   <span className="text-sm font-semibold tabular-nums text-cyan-300">{formatTime(item.checkedInAt)}</span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-white">{item.memberName}</p>
@@ -294,6 +301,31 @@ export function CheckInPage() {
         </section>
       </div>
     </div>
+  );
+}
+
+function MemberAvatar({ name, src, size = 'sm' }: { name: string; src?: string | undefined; size?: 'sm' | 'lg' }) {
+  const [failed, setFailed] = useState(false);
+  const showImage = Boolean(src) && !failed;
+  const box = size === 'lg' ? 'h-20 w-20 rounded-3xl text-2xl' : 'h-9 w-9 rounded-full text-xs';
+
+  return (
+    <span
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden border border-white/10 bg-slate-800/80 font-semibold text-slate-300 ${box}`}
+      aria-label={name}
+    >
+      {showImage ? (
+        <img
+          src={src}
+          alt={name}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <span aria-hidden="true">{(name || '?').trim().charAt(0)}</span>
+      )}
+    </span>
   );
 }
 
