@@ -160,6 +160,14 @@ export function CheckInPage() {
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
             จอสำหรับแอดมิน — แสดงผลการสแกนจากเครื่องสแกนแบบเรียลไทม์ ไม่ต้องกดอะไร
           </p>
+          <a
+            href="/customer-checkin"
+            target="_blank"
+            rel="noreferrer"
+            className="mt-3 inline-flex items-center gap-2 rounded-2xl border border-cyan-400/40 bg-cyan-400/10 px-4 py-2 text-sm font-medium text-cyan-100 transition hover:bg-cyan-400/20"
+          >
+            เปิดหน้าจอลูกค้า ↗
+          </a>
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-right">

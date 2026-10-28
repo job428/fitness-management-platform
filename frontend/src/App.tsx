@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { PackagesPage } from './PackagesPage';
@@ -947,27 +947,39 @@ function AppLayout({ children }: { children: ReactNode }) {
 
           <nav className="mt-6 space-y-2">
             {menuItems.map((item) => (
-              <NavLink
-                key={item.to}
+              <Fragment key={item.to}>
+                <NavLink
+                  to={item.to}
 
-                to={item.to}
+                  end={item.to === '/'}
 
-                end={item.to === '/'}
+                  className={({ isActive }) =>
+                    [
+                      'flex items-center justify-between rounded-2xl px-4 py-3 text-sm font-medium transition',
 
-                className={({ isActive }) =>
-                  [
-                    'flex items-center justify-between rounded-2xl px-4 py-3 text-sm font-medium transition',
+                      isActive
+                        ? 'bg-cyan-400/15 text-cyan-200 ring-1 ring-inset ring-cyan-400/20'
+                        : 'text-slate-300 hover:bg-white/5 hover:text-white',
+                    ].join(' ')
+                  }
+                >
+                  <span>{item.label}</span>
 
-                    isActive
-                      ? 'bg-cyan-400/15 text-cyan-200 ring-1 ring-inset ring-cyan-400/20'
-                      : 'text-slate-300 hover:bg-white/5 hover:text-white',
-                  ].join(' ')
-                }
-              >
-                <span>{item.label}</span>
+                  <span className="text-xs text-slate-500">›</span>
+                </NavLink>
 
-                <span className="text-xs text-slate-500">›</span>
-              </NavLink>
+                {item.to === '/checkin' && (
+                  <a
+                    href="/customer-checkin"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center justify-between rounded-2xl border border-cyan-400/25 bg-cyan-400/[0.08] px-4 py-3 text-sm font-medium text-cyan-100 transition hover:bg-cyan-400/15"
+                  >
+                    <span>หน้าจอเช็กอินลูกค้า</span>
+                    <span className="text-xs text-cyan-300/70">เปิด ↗</span>
+                  </a>
+                )}
+              </Fragment>
             ))}
           </nav>
 
