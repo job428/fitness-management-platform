@@ -220,11 +220,11 @@ export function CheckInPage() {
                 <span className="ml-auto text-sm tabular-nums text-emerald-200">{formatTime(current.checkedInAt)}</span>
               </div>
 
-              <div className="mt-6 flex items-center gap-4">
-                <MemberAvatar name={current.memberName} src={currentAvatar} size="lg" />
-                <div className="min-w-0">
-                  <p className="truncate text-3xl font-semibold text-white">{current.memberName}</p>
-                  <p className="mt-1 truncate text-sm text-emerald-100/80">
+              <div className="mt-6 flex flex-col items-center gap-5 sm:flex-row sm:items-center">
+                <MemberAvatar name={current.memberName} src={currentAvatar} size="xl" />
+                <div className="min-w-0 text-center sm:text-left">
+                  <p className="break-words text-3xl font-semibold leading-tight text-white">{current.memberName}</p>
+                  <p className="mt-1 break-words text-sm text-emerald-100/80">
                     {current.memberCode} · สาขา {current.branch}
                   </p>
                 </div>
@@ -304,10 +304,23 @@ export function CheckInPage() {
   );
 }
 
-function MemberAvatar({ name, src, size = 'sm' }: { name: string; src?: string | undefined; size?: 'sm' | 'lg' }) {
+function MemberAvatar({
+  name,
+  src,
+  size = 'sm',
+}: {
+  name: string;
+  src?: string | undefined;
+  size?: 'sm' | 'lg' | 'xl';
+}) {
   const [failed, setFailed] = useState(false);
   const showImage = Boolean(src) && !failed;
-  const box = size === 'lg' ? 'h-20 w-20 rounded-3xl text-2xl' : 'h-9 w-9 rounded-full text-xs';
+  const box =
+    size === 'xl'
+      ? 'h-36 w-36 rounded-[2rem] text-5xl sm:h-44 sm:w-44'
+      : size === 'lg'
+        ? 'h-20 w-20 rounded-3xl text-2xl'
+        : 'h-11 w-11 rounded-full text-sm';
 
   return (
     <span

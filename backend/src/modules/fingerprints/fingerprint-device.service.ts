@@ -72,10 +72,28 @@ function parseKeyValuePayload(line: string): Record<string, string> {
   return result;
 }
 
+interface PendingCapture {
+  resolve: (value: LiveFingerprintCaptureResult) => void;
+  reject: (error: FingerprintDeviceError) => void;
+  timeoutHandle: ReturnType<typeof setTimeout>;
+  signal: AbortSignal | undefined;
+  onAbort: () => void;
+}
+
+// ถ้าเครื่องอ่านจับลายนิ้วมือได้ตอนที่ยังไม่มีคำขอรอผลอยู่ (เช่น หน้าจอกำลังโชว์การ์ดผล
+// หรือหน้าต่างไม่ได้โฟกัส) ให้เก็บผลไว้แล้วส่งให้คำขอถัดไปแทนการทิ้ง
+const MAX_BUFFERED_CAPTURE_AGE_MS = 30_000;
+
 class PersistentFingerprintSession {
   private readonly child: ChildProcessWithoutNullStreams;
   private identifyPayload: Record<string, string> = {};
   private active = false;
+  private dead = false;
+  private deadReason = '';
+  private deadCode = 'FINGERPRINT_DEVICE_NO_RESULT';
+  private lineBuffer = '';
+  private pending: PendingCapture | null = null;
+  private buffered: { capturedAtMs: number; result: LiveFingerprintCaptureResult } | null = null;
 
   constructor(
     executablePath: string,
@@ -92,92 +110,125 @@ class PersistentFingerprintSession {
         ZK9500_ENROLL_COUNT: '1',
       },
     });
+    this.child.stdout.setEncoding('utf8');
+    this.child.stdout.on('data', (chunk: string) => this.onStdoutData(chunk));
+    this.child.on('error', (error: Error) =>
+      this.fail(`ไม่สามารถเริ่มเครื่องสแกนได้: ${error.message}`, 'FINGERPRINT_DEVICE_START_FAILED'),
+    );
+    this.child.on('close', (code: number | null) =>
+      this.fail(`เครื่องสแกนหยุดทำงาน (${code ?? 'unknown'})`, 'FINGERPRINT_DEVICE_NO_RESULT'),
+    );
+  }
+
+  isDead(): boolean {
+    return this.dead;
+  }
+
+  private fail(message: string, code: string): void {
+    this.dead = true;
+    this.deadReason = message;
+    this.deadCode = code;
+    this.settleReject(new FingerprintDeviceError(message, code, 502));
+  }
+
+  private onStdoutData(chunk: string): void {
+    this.lineBuffer += chunk;
+    const lines = this.lineBuffer.split(/\r?\n/);
+    this.lineBuffer = lines.pop() ?? '';
+    for (const line of lines) void this.handleLine(line.trim());
+  }
+
+  private async handleLine(line: string): Promise<void> {
+    if (!line) return;
+    const payload = parseKeyValuePayload(line);
+    const normalized = stripConsolePrefix(line);
+    if (normalized.includes('RESULT|status=ok|step=identify')) {
+      this.identifyPayload = payload;
+      return;
+    }
+    if (!normalized.includes('RESULT|')) return;
+    if (payload.status !== 'ok' || payload.step !== 'capture') {
+      if (payload.step === 'continuous-restart') {
+        this.fail(payload.message ?? 'ไม่สามารถเปิดเครื่องสแกนต่อได้', 'FINGERPRINT_CAPTURE_FAILED');
+      }
+      return;
+    }
+    try {
+      const finalImagePath = payload.imagePath || this.imagePath;
+      const image = await readFile(finalImagePath);
+      const result: LiveFingerprintCaptureResult = {
+        provider: 'zk9500-poc',
+        capturedAt: new Date().toISOString(),
+        quality: payload.quality !== undefined ? Number(payload.quality) : null,
+        templateSize: Number(payload.templateSize ?? 0),
+        templateType: payload.templateType ?? 'unknown',
+        templateData: payload.templateData ?? '',
+        imagePath: finalImagePath,
+        imageDataUrl: `data:image/png;base64,${image.toString('base64')}`,
+        identifiedMemberId: this.identifyPayload.fid && this.identifyPayload.fid !== '-1' ? this.identifyPayload.fid : null,
+        matchScore: this.identifyPayload.score ? Number(this.identifyPayload.score) : null,
+      };
+      this.identifyPayload = {};
+      if (this.pending) {
+        this.settleResolve(result);
+      } else {
+        this.buffered = { capturedAtMs: Date.now(), result };
+      }
+    } catch {
+      this.settleReject(new FingerprintDeviceError('ไม่สามารถอ่านภาพลายนิ้วมือได้', 'FINGERPRINT_IMAGE_READ_FAILED', 500));
+    }
+  }
+
+  private settleResolve(value: LiveFingerprintCaptureResult): void {
+    const pending = this.pending;
+    if (!pending) return;
+    this.pending = null;
+    this.active = false;
+    clearTimeout(pending.timeoutHandle);
+    pending.signal?.removeEventListener('abort', pending.onAbort);
+    pending.resolve(value);
+  }
+
+  private settleReject(error: FingerprintDeviceError): void {
+    const pending = this.pending;
+    if (!pending) return;
+    this.pending = null;
+    this.active = false;
+    clearTimeout(pending.timeoutHandle);
+    pending.signal?.removeEventListener('abort', pending.onAbort);
+    pending.reject(error);
   }
 
   capture(timeoutMs: number, signal?: AbortSignal): Promise<LiveFingerprintCaptureResult> {
+    if (this.dead) {
+      return Promise.reject(new FingerprintDeviceError(this.deadReason || 'เครื่องสแกนหยุดทำงาน', this.deadCode, 502));
+    }
     if (this.active) {
       return Promise.reject(new FingerprintDeviceError('เครื่องสแกนกำลังประมวลผลลายนิ้วมือก่อนหน้า', 'FINGERPRINT_DEVICE_BUSY', 409));
     }
+    if (this.buffered && Date.now() - this.buffered.capturedAtMs <= MAX_BUFFERED_CAPTURE_AGE_MS) {
+      const result = this.buffered.result;
+      this.buffered = null;
+      return Promise.resolve(result);
+    }
+    this.buffered = null;
     this.active = true;
     this.identifyPayload = {};
     return new Promise((resolve, reject) => {
-      let settled = false;
-      let buffer = '';
       const timeoutHandle = setTimeout(() => {
-        finishReject(new FingerprintDeviceError('รอการสแกนลายนิ้วมือนานเกินไป', 'FINGERPRINT_CAPTURE_TIMEOUT', 504));
+        this.settleReject(new FingerprintDeviceError('รอการสแกนลายนิ้วมือนานเกินไป', 'FINGERPRINT_CAPTURE_TIMEOUT', 504));
       }, timeoutMs);
-      const cleanup = () => {
-        clearTimeout(timeoutHandle);
-        signal?.removeEventListener('abort', onAbort);
-        this.child.stdout.off('data', onStdoutData);
-        this.child.off('error', onChildError);
-        this.child.off('close', onChildClose);
-        this.active = false;
-      };
-      const finishResolve = (value: LiveFingerprintCaptureResult) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(value);
-      };
-      const finishReject = (error: FingerprintDeviceError) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(error);
-      };
       const onAbort = () => {
-        this.stop();
-        finishReject(new FingerprintDeviceError('ยกเลิกการสแกนลายนิ้วมือ', 'FINGERPRINT_CAPTURE_ABORTED', 499));
+        // ไม่ฆ่าเครื่องอ่านทิ้ง เพราะ continuous session ยังต้องรับคนถัดไป
+        this.settleReject(new FingerprintDeviceError('ยกเลิกการสแกนลายนิ้วมือ', 'FINGERPRINT_CAPTURE_ABORTED', 499));
       };
-      const handleLine = async (line: string) => {
-        const payload = parseKeyValuePayload(line);
-        const normalized = stripConsolePrefix(line);
-        if (normalized.includes('RESULT|status=ok|step=identify')) {
-          this.identifyPayload = payload;
-          return;
-        }
-        if (!normalized.includes('RESULT|')) return;
-        if (payload.status !== 'ok' || payload.step !== 'capture') {
-          if (payload.step === 'continuous-restart') finishReject(new FingerprintDeviceError(payload.message ?? 'ไม่สามารถเปิดเครื่องสแกนต่อได้', 'FINGERPRINT_CAPTURE_FAILED', 500));
-          return;
-        }
-        try {
-          const finalImagePath = payload.imagePath || this.imagePath;
-          const image = await readFile(finalImagePath);
-          finishResolve({
-            provider: 'zk9500-poc',
-            capturedAt: new Date().toISOString(),
-            quality: payload.quality !== undefined ? Number(payload.quality) : null,
-            templateSize: Number(payload.templateSize ?? 0),
-            templateType: payload.templateType ?? 'unknown',
-            templateData: payload.templateData ?? '',
-            imagePath: finalImagePath,
-            imageDataUrl: `data:image/png;base64,${image.toString('base64')}`,
-            identifiedMemberId: this.identifyPayload.fid && this.identifyPayload.fid !== '-1' ? this.identifyPayload.fid : null,
-            matchScore: this.identifyPayload.score ? Number(this.identifyPayload.score) : null,
-          });
-          this.identifyPayload = {};
-        } catch {
-          finishReject(new FingerprintDeviceError('ไม่สามารถอ่านภาพลายนิ้วมือได้', 'FINGERPRINT_IMAGE_READ_FAILED', 500));
-        }
-      };
-      const onStdoutData = (chunk: string) => {
-        buffer += chunk;
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() ?? '';
-        for (const line of lines) void handleLine(line.trim());
-      };
-      const onChildError = (error: Error) => finishReject(new FingerprintDeviceError(`ไม่สามารถเริ่มเครื่องสแกนได้: ${error.message}`, 'FINGERPRINT_DEVICE_START_FAILED', 500));
-      const onChildClose = (code: number | null) => finishReject(new FingerprintDeviceError(`เครื่องสแกนหยุดทำงาน (${code ?? 'unknown'})`, 'FINGERPRINT_DEVICE_NO_RESULT', 502));
-      this.child.stdout.on('data', onStdoutData);
-      this.child.once('error', onChildError);
-      this.child.once('close', onChildClose);
       signal?.addEventListener('abort', onAbort, { once: true });
+      this.pending = { resolve, reject, timeoutHandle, signal, onAbort };
     });
   }
 
   stop(): void {
+    this.dead = true;
     if (!this.child.killed) this.child.kill();
   }
 }
@@ -220,7 +271,7 @@ export class FingerprintDeviceService {
   ): Promise<LiveFingerprintCaptureResult> {
     const executablePath = await resolveExecutablePath();
     const sessionKey = JSON.stringify(templates.map(({ id, memberId, templateData }) => ({ id, memberId, templateData })));
-    if (!persistentSession || persistentSessionKey !== sessionKey) {
+    if (!persistentSession || persistentSessionKey !== sessionKey || persistentSession.isDead()) {
       persistentSession?.stop();
       const runDirectory = await mkdtemp(path.join(os.tmpdir(), 'fitness-fingerprint-session-'));
       const imagePath = path.join(runDirectory, 'fingerprint.png');

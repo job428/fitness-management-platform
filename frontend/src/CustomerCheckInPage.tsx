@@ -146,7 +146,8 @@ export default function CustomerCheckInPage() {
   }, [scheduleScan]);
 
   const runScan = useCallback(async () => {
-    if (!mountedRef.current || busyRef.current || document.hidden || !document.hasFocus()) return;
+    // จอ kiosk ต้องสแกนได้ตลอด แม้หน้าต่างจะไม่ได้โฟกัส (เช่น แอดมินคลิกไปหน้าต่างอื่น)
+    if (!mountedRef.current || busyRef.current) return;
     // มีการ์ดผลเช็กอินกำลังแสดงอยู่ (เช่น เพิ่งสแกน QR) -> ไม่ต้องไปกวาดลายนิ้วมือทับ
     if (resultShownRef.current) { scheduleScan(1200); return; }
     busyRef.current = true;
@@ -239,43 +240,25 @@ export default function CustomerCheckInPage() {
   }, [armResultTimer, clearResult, markResultShown, startResultProgress]);
 
   useEffect(() => {
-    const pauseScanner = () => {
-      if (nextTimerRef.current) {
-        window.clearTimeout(nextTimerRef.current);
-        nextTimerRef.current = null;
-      }
-      if (document.hidden) {
-        abortRef.current?.abort();
-        abortRef.current = null;
-        busyRef.current = false;
-        // มีการ์ดผลค้างอยู่ -> เก็บไว้ให้ลูกค้าเห็นตอนกลับมา (armResultTimer จะไม่ล้างระหว่างซ่อนจอ)
-        if (mountedRef.current && !resultShownRef.current) {
-          setPhase('ready');
-          setMessage(READY_MESSAGE);
-        }
-      }
-    };
-
     const resumeScanner = () => {
-      if (!document.hidden && document.hasFocus() && mountedRef.current) {
-        if (resultShownRef.current) {
-          if (Date.now() - resultSetAtRef.current < 90_000) {
-            // กลับมาแสดงผล -> ให้เวลาการ์ดผลเต็มรอบอีกครั้ง
-            resultSetAtRef.current = Date.now();
-            startResultProgress();
-            armResultTimer(6500, clearResult);
-          } else {
-            clearResult();
-            return;
-          }
+      if (document.hidden || !mountedRef.current) return;
+      if (resultShownRef.current) {
+        if (Date.now() - resultSetAtRef.current < 90_000) {
+          // กลับมาแสดงผล -> ให้เวลาการ์ดผลเต็มรอบอีกครั้ง
+          resultSetAtRef.current = Date.now();
+          startResultProgress();
+          armResultTimer(6500, clearResult);
+        } else {
+          clearResult();
+          return;
         }
-        scheduleScan(250);
       }
+      scheduleScan(250);
     };
 
     const handleVisibilityChange = () => {
-      if (document.hidden) pauseScanner();
-      else resumeScanner();
+      // ไม่หยุดสแกนตอนซ่อนหน้า — ปล่อยคำขอที่ค้างอยู่ให้รับผลต่อได้ตลอด
+      if (!document.hidden) resumeScanner();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
