@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 
-import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { PackagesPage } from './PackagesPage';
 import { MembershipAssignmentPage } from './MembershipAssignmentPage';
 import { CheckInPage } from './CheckInPage';
@@ -2306,6 +2306,7 @@ function MemberDialog({
 }
 
 function MembersPage() {
+  const navigate = useNavigate();
   const [members, setMembers] = useState<Member[]>([]);
 
   const [search, setSearch] = useState('');
@@ -2975,9 +2976,18 @@ function MembersPage() {
                     setPendingRegistrations((items) =>
                       items.filter((item) => item.id !== selectedPending.id),
                     );
+                    const approvedMemberId = String(payload.data?.memberId ?? '');
                     setSelectedPending(null);
+                    setPendingActionMessage('');
                     if (payload.data?.membershipWarning)
-                      setPendingActionMessage(payload.data.membershipWarning);
+                      pushToast('warning', 'อนุมัติแล้ว', payload.data.membershipWarning);
+                    else pushToast('success', 'อนุมัติสมาชิกแล้ว', 'ต่อไป: ลงทะเบียนลายนิ้วมือ');
+                    if (approvedMemberId) {
+                      // อนุมัติเสร็จ -> พาไปลงทะเบียนลายนิ้วมือของสมาชิกคนนั้นทันที
+                      navigate(
+                        `/fingerprints/enrollment?memberId=${encodeURIComponent(approvedMemberId)}`,
+                      );
+                    }
                   } catch (error) {
                     setPendingActionMessage(
                       error instanceof Error ? error.message : 'อนุมัติสมาชิกไม่สำเร็จ',
