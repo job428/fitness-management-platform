@@ -39,12 +39,21 @@ export function createScannerRouter(): Router {
       publishScannerEvent(event);
       res.status(200).json({ data: event });
     } catch (error) {
+      const memberName = error instanceof CheckInError ? error.details.find((d) => d.field === 'memberName')?.reason : undefined;
+      const memberCode = error instanceof CheckInError ? error.details.find((d) => d.field === 'memberCode')?.reason : undefined;
       const event = {
         value,
         scannedAt: new Date().toISOString(),
         source: typeof req.body?.source === 'string' ? req.body.source : 'windows-sunmi-bridge',
         result: 'rejected' as const,
-        error: error instanceof QrCodeError ? { code: error.code, message: error.message } : { code: 'QR_REDEEM_FAILED', message: 'QR check-in failed' },
+        error: {
+          ...(error instanceof QrCodeError
+            ? { code: error.code, message: error.message }
+            : error instanceof CheckInError
+              ? { code: error.code, message: error.message }
+              : { code: 'QR_REDEEM_FAILED', message: 'QR check-in failed' }),
+          ...(memberName ? { member: { name: memberName, code: memberCode ?? '' } } : {}),
+        },
       };
       publishScannerEvent(event);
       if (error instanceof QrCodeError || error instanceof CheckInError) {

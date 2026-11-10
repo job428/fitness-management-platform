@@ -7,7 +7,7 @@ export type ScannerEvent = {
   source: string;
   result?: 'accepted' | 'rejected';
   checkIn?: { preview?: CheckInPreviewResult; record?: CheckInRecord };
-  error?: { code: string; message: string };
+  error?: { code: string; message: string; member?: { name: string; code: string } };
 };
 
 const clients = new Set<Response>();

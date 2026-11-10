@@ -85,6 +85,8 @@ export default function CustomerCheckInPage() {
   const [result, setResult] = useState<CheckInResponse | null>(null);
   const [phase, setPhase] = useState<'ready' | 'checking' | 'success' | 'denied'>('ready');
   const [message, setMessage] = useState(READY_MESSAGE);
+  // สมาชิกที่สแกนแล้วไม่ผ่าน (แสดงชื่อให้พนักงานรู้ว่าคนไหน)
+  const [deniedMember, setDeniedMember] = useState<{ name: string; code: string } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
@@ -142,6 +144,7 @@ export default function CustomerCheckInPage() {
     setResult(null);
     setPhase('ready');
     setMessage(READY_MESSAGE);
+    setDeniedMember(null);
     scheduleScan(200);
   }, [scheduleScan]);
 
@@ -214,7 +217,7 @@ export default function CustomerCheckInPage() {
         const payload = JSON.parse(event.data) as {
           result?: string;
           checkIn?: { record?: CheckInResponse['checkIn']; preview?: CheckInResponse['preview'] };
-          error?: { message?: string };
+          error?: { message?: string; member?: { name?: string; code?: string } };
         };
         if (payload.result === 'accepted' && payload.checkIn?.preview && payload.checkIn.record) {
           setResult({ preview: payload.checkIn.preview, checkIn: payload.checkIn.record });
@@ -227,6 +230,7 @@ export default function CustomerCheckInPage() {
         } else if (payload.result === 'rejected') {
           setPhase('denied');
           setMessage(payload.error?.message ?? 'QR ไม่ถูกต้องหรือไม่สามารถเช็กอินได้');
+          setDeniedMember(payload.error?.member?.name ? { name: payload.error.member.name, code: payload.error.member.code ?? '' } : null);
           void playKioskTone('error');
           markResultShown();
           armResultTimer(4500, clearResult);
@@ -338,6 +342,20 @@ export default function CustomerCheckInPage() {
         <div className={`customer-kiosk__orb ${phase}`}><div className="customer-kiosk__orb-core"><span>{isSuccess ? '✓' : isDenied ? '!' : '◌'}</span></div></div>
         <p className="customer-kiosk__eyebrow">{isSuccess ? 'WELCOME BACK' : isDenied ? 'CHECK-IN UNAVAILABLE' : 'READY WHEN YOU ARE'}</p>
         <h1>{message}</h1>
+        {isDenied && deniedMember ? (
+          <div className="customer-kiosk__result" style={{ maxWidth: 420, margin: '0 auto' }}>
+            <div>
+              <span>สมาชิกที่สแกน</span>
+              <strong>{deniedMember.name}</strong>
+              <small>{deniedMember.code}</small>
+            </div>
+            <div>
+              <span>สถานะ</span>
+              <strong>ติดต่อพนักงาน</strong>
+              <small>แพ็กเกจหมดอายุหรือยังไม่เปิดใช้งาน</small>
+            </div>
+          </div>
+        ) : null}
         {member ? (
           <>
             <div className="customer-kiosk__result">

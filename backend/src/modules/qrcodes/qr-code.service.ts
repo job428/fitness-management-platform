@@ -103,7 +103,16 @@ export class QrCodeService {
 
     const preview = await this.checkInService.preview(payload.memberId);
     if (!preview.eligibility.canCheckIn) {
-      throw new CheckInError(409, 'CHECKIN_NOT_ALLOWED', preview.eligibility.reason ?? 'Check-in not allowed');
+      // แนบชื่อสมาชิกไปด้วย เพื่อให้จอ kiosk บอกได้ว่าเป็นใครและไม่ผ่านเพราะอะไร
+      throw new CheckInError(
+        409,
+        'CHECKIN_NOT_ALLOWED',
+        preview.eligibility.reason ?? 'Check-in not allowed',
+        [
+          { field: 'memberName', reason: String(preview.member.fullName ?? '') },
+          { field: 'memberCode', reason: String(preview.member.memberCode ?? '') },
+        ],
+      );
     }
 
     // จองโทเคนก่อนแบบ atomic — ถ้าสองคำขอเข้ามาพร้อมกันจะมีตัวเดียวที่จองได้
