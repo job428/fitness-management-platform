@@ -2,7 +2,12 @@ import type { NextFunction, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 
 import { CheckInError } from '../checkins/checkin.service.js';
-import { FingerprintDeviceError, FingerprintDeviceService } from './fingerprint-device.service.js';
+import {
+  FingerprintDeviceError,
+  FingerprintDeviceService,
+  fetchBridgeFingerprintProgress,
+  type FingerprintTemplateCandidate,
+} from './fingerprint-device.service.js';
 import { FingerprintError, FingerprintService } from './fingerprint.service.js';
 import { getFingerprintProgress, startFingerprintProgress, finishFingerprintProgress } from './fingerprint-progress.js';
 import { publishScannerEvent } from '../scanner/scanner.events.js';
@@ -28,6 +33,21 @@ function parseCaptureTimeoutMs(raw: unknown): number | null {
 function parseEnrollCount(raw: unknown): number {
   const value = typeof raw === 'string' ? Number(raw) : typeof raw === 'number' ? raw : Number.NaN;
   return Number.isInteger(value) && value >= 1 && value <= 10 ? value : 1;
+}
+
+function parseTemplateCandidates(raw: unknown): FingerprintTemplateCandidate[] {
+  if (!Array.isArray(raw)) return [];
+  const result: FingerprintTemplateCandidate[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as Record<string, unknown>;
+    const id = typeof row.id === 'number' ? row.id : Number(row.id);
+    const memberId = typeof row.memberId === 'string' ? row.memberId : '';
+    const templateData = typeof row.templateData === 'string' ? row.templateData : '';
+    if (!Number.isInteger(id) || !memberId || !templateData) continue;
+    result.push({ id, memberId, templateData });
+  }
+  return result;
 }
 
 function sendValidationError(res: Response, errors: Array<{ field: string; reason: string }>, message: string): void {
@@ -159,8 +179,71 @@ export class FingerprintController {
     }
   };
 
-  fingerprintProgress = (_req: Request, res: Response): void => {
-    res.status(200).json({ data: getFingerprintProgress() });
+  fingerprintProgress = async (_req: Request, res: Response): Promise<void> => {
+    const bridged = await fetchBridgeFingerprintProgress();
+    res.status(200).json({ data: bridged ?? getFingerprintProgress() });
+  };
+
+  /**
+   * Device-only capture used by a remote API host (Linux) that forwards to this
+   * Windows bridge. Never re-enter FINGERPRINT_DEVICE_BRIDGE_URL (localOnly).
+   */
+  rawCaptureLiveFingerprint = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const expectedToken = process.env.FINGERPRINT_DEVICE_BRIDGE_TOKEN?.trim();
+      if (expectedToken) {
+        const auth = req.header('authorization') ?? '';
+        const got = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length).trim() : '';
+        if (got !== expectedToken) {
+          res.status(401).json({
+            error: {
+              code: 'FINGERPRINT_BRIDGE_UNAUTHORIZED',
+              message: 'โทเคนเครื่องสแกนไม่ถูกต้อง',
+              details: [],
+              requestId: randomUUID(),
+            },
+          });
+          return;
+        }
+      }
+
+      const abortController = new AbortController();
+      const abortCapture = () => abortController.abort();
+      req.once('aborted', abortCapture);
+
+      const body = (req.body as Record<string, unknown> | null) ?? {};
+      const timeoutMs = parseCaptureTimeoutMs(body.timeoutMs ?? req.query.timeoutMs) ?? undefined;
+      const enrollCount = parseEnrollCount(body.enrollCount);
+      const templates = parseTemplateCandidates(body.templates);
+
+      startFingerprintProgress(enrollCount);
+      const result = await this.deviceService.captureOnce(timeoutMs, abortController.signal, templates, enrollCount, {
+        localOnly: true,
+      });
+      finishFingerprintProgress('completed');
+      req.off('aborted', abortCapture);
+      res.status(200).json({ data: result });
+    } catch (error) {
+      req.removeAllListeners('aborted');
+      req.removeAllListeners('close');
+      finishFingerprintProgress('error');
+
+      if (error instanceof FingerprintDeviceError) {
+        if (error.code === 'FINGERPRINT_CAPTURE_ABORTED') {
+          return;
+        }
+        res.status(error.statusCode).json({
+          error: {
+            code: error.code,
+            message: error.message,
+            details: error.details,
+            requestId: randomUUID(),
+          },
+        });
+        return;
+      }
+      next(error);
+    }
   };
 
   captureLiveFingerprint = async (req: Request, res: Response, next: NextFunction): Promise<void> => {

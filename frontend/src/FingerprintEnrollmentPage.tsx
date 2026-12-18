@@ -2,11 +2,24 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1').replace(/\/$/, '');
+const configuredDeviceBaseUrl = (import.meta.env.VITE_FINGERPRINT_DEVICE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+const localDeviceBaseUrl = 'http://127.0.0.1:4000/api/v1';
 const scanCountOptions = [4] as const;
 const defaultRequiredScanCount = 4;
 
-async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${apiBaseUrl}${path}`, {
+class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    public readonly code?: string,
+    public readonly status?: number,
+  ) {
+    super(message);
+    this.name = 'ApiRequestError';
+  }
+}
+
+async function requestJson<T>(baseUrl: string, path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${baseUrl}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -17,10 +30,43 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const error = payload?.error;
-    throw new Error(error?.message ?? `Request failed with status ${response.status}`);
+    throw new ApiRequestError(error?.message ?? `Request failed with status ${response.status}`, error?.code, response.status);
   }
 
   return payload as T;
+}
+
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  return requestJson<T>(apiBaseUrl, path, init);
+}
+
+/** Capture/progress must hit the Windows host that has ZK9500 when API is remote Linux. */
+async function deviceRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const preferred = configuredDeviceBaseUrl || apiBaseUrl;
+  try {
+    return await requestJson<T>(preferred, path, init);
+  } catch (error) {
+    const shouldFallback =
+          error instanceof ApiRequestError &&
+          error.code === 'FINGERPRINT_DEVICE_NOT_FOUND' &&
+          preferred !== localDeviceBaseUrl &&
+          !configuredDeviceBaseUrl;
+
+    if (!shouldFallback) throw error;
+
+    try {
+      return await requestJson<T>(localDeviceBaseUrl, path, init);
+    } catch (localError) {
+      if (localError instanceof ApiRequestError && localError.code === 'FINGERPRINT_DEVICE_NOT_FOUND') {
+        throw new ApiRequestError(
+          'ไม่พบเครื่องสแกน ZK9500 — เปิด backend บน Windows ที่เสียบเครื่องสแกน (พอร์ต 4000) แล้วลองใหม่',
+          localError.code,
+          localError.status,
+        );
+      }
+      throw localError;
+    }
+  }
 }
 
 type MemberOption = {
@@ -308,7 +354,7 @@ export function FingerprintEnrollmentPage() {
     let alive = true;
     const poll = async () => {
       try {
-        const response = await apiRequest<{ data: { completed: number } }>('/fingerprints/device/progress');
+        const response = await deviceRequest<{ data: { completed: number } }>('/fingerprints/device/progress');
         if (alive) setLiveProgressCount(response.data.completed);
       } catch {
         // The capture request remains the source of truth if progress polling is unavailable.
@@ -411,10 +457,10 @@ export function FingerprintEnrollmentPage() {
     setMessage('กำลังเปิดเครื่องสแกนและเก็บลายนิ้วมือ 4 ครั้งต่อเนื่องค่ะ...');
 
     try {
-      const response = await apiRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
-        method: 'POST',
-        body: JSON.stringify({ timeoutMs: 90000, enrollCount: requiredScanCount }),
-      });
+      const response = await deviceRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
+              method: 'POST',
+              body: JSON.stringify({ timeoutMs: 90000, enrollCount: requiredScanCount }),
+            });
 
       setScanSamples([response.data]);
       playTone('success');

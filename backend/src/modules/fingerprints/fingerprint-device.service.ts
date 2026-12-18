@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { access, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export interface LiveFingerprintCaptureResult {
   provider: 'zk9500-poc';
@@ -16,6 +17,12 @@ export interface LiveFingerprintCaptureResult {
   matchScore: number | null;
 }
 
+export type FingerprintTemplateCandidate = {
+  id: number;
+  memberId: string;
+  templateData: string;
+};
+
 export class FingerprintDeviceError extends Error {
   constructor(
     message: string,
@@ -28,10 +35,24 @@ export class FingerprintDeviceError extends Error {
   }
 }
 
+function getDeviceBridgeBaseUrl(): string | null {
+  const raw = process.env.FINGERPRINT_DEVICE_BRIDGE_URL?.trim();
+  if (!raw) return null;
+  return raw.replace(/\/$/, '');
+}
+
 async function resolveExecutablePath(): Promise<string> {
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+  // backend/src/modules/fingerprints → backend/
+  const backendRoot = path.resolve(moduleDir, '../../..');
+  const envPath = process.env.ZK9500_POC_EXE?.trim();
+
   const candidates = [
+    ...(envPath ? [envPath] : []),
     path.resolve(process.cwd(), 'tools', 'zk9500-poc', 'bin', 'Release', 'net8.0-windows', 'Zk9500Poc.exe'),
     path.resolve(process.cwd(), 'backend', 'tools', 'zk9500-poc', 'bin', 'Release', 'net8.0-windows', 'Zk9500Poc.exe'),
+    path.resolve(backendRoot, 'tools', 'zk9500-poc', 'bin', 'Release', 'net8.0-windows', 'Zk9500Poc.exe'),
+    path.resolve(backendRoot, 'tools', 'zk9500-poc', 'bin', 'Debug', 'net8.0-windows', 'Zk9500Poc.exe'),
   ];
 
   for (const candidate of candidates) {
@@ -43,12 +64,88 @@ async function resolveExecutablePath(): Promise<string> {
     }
   }
 
-  throw new FingerprintDeviceError('ZK9500 console PoC executable not found', 'FINGERPRINT_DEVICE_NOT_FOUND', 500, [
-    {
-      field: 'executablePath',
-      reason: candidates.join(' | '),
-    },
-  ]);
+  throw new FingerprintDeviceError(
+    'ไม่พบโปรแกรม ZK9500 บนเซิร์ฟเวอร์นี้ — เครื่องสแกนต้องรันบน Windows ที่เสียบ ZK9500 (ตั้ง FINGERPRINT_DEVICE_BRIDGE_URL ชี้ไปเครื่องนั้น)',
+    'FINGERPRINT_DEVICE_NOT_FOUND',
+    500,
+    [
+      {
+        field: 'executablePath',
+        reason: candidates.join(' | '),
+      },
+    ],
+  );
+}
+
+async function captureViaBridge(
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  templates: FingerprintTemplateCandidate[],
+  enrollCount: number,
+): Promise<LiveFingerprintCaptureResult> {
+  const base = getDeviceBridgeBaseUrl();
+  if (!base) {
+    throw new FingerprintDeviceError('Fingerprint device bridge is not configured', 'FINGERPRINT_DEVICE_BRIDGE_MISSING', 500);
+  }
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = process.env.FINGERPRINT_DEVICE_BRIDGE_TOKEN?.trim();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response: Response;
+  try {
+    const init: RequestInit = {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ timeoutMs, enrollCount, templates }),
+    };
+    if (signal) init.signal = signal;
+    response = await fetch(`${base}/fingerprints/device/raw-capture`, init);
+  } catch (error) {
+    throw new FingerprintDeviceError(
+      `เชื่อมต่อเครื่องสแกนไม่สำเร็จ: ${error instanceof Error ? error.message : 'unknown error'}`,
+      'FINGERPRINT_DEVICE_BRIDGE_UNREACHABLE',
+      502,
+      [{ field: 'bridgeUrl', reason: base }],
+    );
+  }
+
+  const payload = (await response.json().catch(() => null)) as
+    | { data?: LiveFingerprintCaptureResult; error?: { code?: string; message?: string; details?: Array<{ field: string; reason: string }> } }
+    | null;
+
+  if (!response.ok) {
+    throw new FingerprintDeviceError(
+      payload?.error?.message ?? `Fingerprint device bridge failed (${response.status})`,
+      payload?.error?.code ?? 'FINGERPRINT_DEVICE_BRIDGE_ERROR',
+      response.status >= 400 && response.status < 600 ? response.status : 502,
+      payload?.error?.details ?? [],
+    );
+  }
+
+  if (!payload?.data?.templateData) {
+    throw new FingerprintDeviceError('Fingerprint device bridge returned an empty capture', 'FINGERPRINT_DEVICE_BRIDGE_EMPTY', 502);
+  }
+
+  return payload.data;
+}
+
+export async function fetchBridgeFingerprintProgress(): Promise<{ completed: number; total: number; active: boolean; status: string; updatedAt: string } | null> {
+  const base = getDeviceBridgeBaseUrl();
+  if (!base) return null;
+
+  const headers: Record<string, string> = {};
+  const token = process.env.FINGERPRINT_DEVICE_BRIDGE_TOKEN?.trim();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  try {
+    const response = await fetch(`${base}/fingerprints/device/progress`, { headers });
+    if (!response.ok) return null;
+    const payload = (await response.json().catch(() => null)) as { data?: { completed: number; total: number; active: boolean; status: string; updatedAt: string } } | null;
+    return payload?.data ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function stripConsolePrefix(line: string): string {
@@ -258,16 +355,17 @@ export class FingerprintDeviceService {
   async captureOnce(
     timeoutMs = 95_000,
     signal?: AbortSignal,
-    templates: Array<{ id: number; memberId: string; templateData: string }> = [],
+    templates: FingerprintTemplateCandidate[] = [],
     enrollCount = 1,
+    options: { localOnly?: boolean } = {},
   ): Promise<LiveFingerprintCaptureResult> {
-    return this.withDeviceLock(() => this.captureOnceUnlocked(timeoutMs, signal, templates, enrollCount));
+    return this.withDeviceLock(() => this.captureOnceUnlocked(timeoutMs, signal, templates, enrollCount, options));
   }
 
   private async captureContinuous(
     timeoutMs: number,
     signal: AbortSignal | undefined,
-    templates: Array<{ id: number; memberId: string; templateData: string }>,
+    templates: FingerprintTemplateCandidate[],
   ): Promise<LiveFingerprintCaptureResult> {
     const executablePath = await resolveExecutablePath();
     const sessionKey = JSON.stringify(templates.map(({ id, memberId, templateData }) => ({ id, memberId, templateData })));
@@ -292,7 +390,18 @@ export class FingerprintDeviceService {
     }
   }
 
-  private async captureOnceUnlocked(timeoutMs = 95_000, signal?: AbortSignal, templates: Array<{ id: number; memberId: string; templateData: string }> = [], enrollCount = 1): Promise<LiveFingerprintCaptureResult> {
+  private async captureOnceUnlocked(
+    timeoutMs = 95_000,
+    signal?: AbortSignal,
+    templates: FingerprintTemplateCandidate[] = [],
+    enrollCount = 1,
+    options: { localOnly?: boolean } = {},
+  ): Promise<LiveFingerprintCaptureResult> {
+    if (!options.localOnly && getDeviceBridgeBaseUrl()) {
+      // Linux/cloud API host: forward capture to the Windows machine that has ZK9500.
+      return captureViaBridge(timeoutMs, signal, templates, enrollCount);
+    }
+
     const isContinuousCheckIn = templates.length > 0 && enrollCount === 1;
     if (!isContinuousCheckIn) {
       // Enrollment uses the same physical device. Release the persistent

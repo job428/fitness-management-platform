@@ -25,7 +25,7 @@ const allowedOrigins = env.corsOrigin
   .concat(['http://127.0.0.1:5173']);
 
 // โดเมน tunnel สาธารณะที่ใช้เทส (ngrok / Tailscale Funnel) — ใช้เฉพาะช่วงพัฒนา
-const ALLOWED_TUNNEL_SUFFIXES = [/\.ngrok-free\.app$/i, /\.ngrok-free\.dev$/i, /\.ts\.net$/i];
+const ALLOWED_TUNNEL_SUFFIXES = [/\.ngrok-free\.app$/i, /\.ngrok-free\.dev$/i, /\.ts\.net$/i, /\.kepsap\.com$/i];
 
 // dev/preview บนเครื่องเดียวกันใช้ได้ทุกพอร์ต (5173 dev, 4173 vite preview)
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
