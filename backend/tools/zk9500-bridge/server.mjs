@@ -303,6 +303,138 @@ async function handleCapture(req, res, origin, body) {
   }
 }
 
+async function fetchIdentifyTemplates() {
+  const headers = { Accept: 'application/json' };
+  const token = process.env.FINGERPRINT_DEVICE_BRIDGE_TOKEN?.trim();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const url = `${DEFAULT_API}/fingerprints/device/identify-templates`;
+  const response = await fetch(url, { headers, cache: 'no-store' });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const err = new Error(payload?.error?.message || `โหลด template จาก API ไม่สำเร็จ (${response.status})`);
+    err.code = payload?.error?.code || 'FINGERPRINT_TEMPLATE_FETCH_FAILED';
+    err.statusCode = response.status >= 400 ? response.status : 502;
+    throw err;
+  }
+  const list = Array.isArray(payload?.data) ? payload.data : [];
+  return list.filter((t) => t && t.templateData && t.memberId != null && t.id != null);
+}
+
+async function checkInRecognizedMember(memberId, matchScore) {
+  const response = await fetch(`${DEFAULT_API}/fingerprints/scan`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ fingerprintToken: memberId }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const err = new Error(payload?.error?.message || `เช็กอินที่ API ไม่สำเร็จ (${response.status})`);
+    err.code = payload?.error?.code || 'CHECKIN_NOT_ALLOWED';
+    err.statusCode = response.status >= 400 ? response.status : 502;
+    throw err;
+  }
+  return {
+    data: payload?.data ?? null,
+    checkIn: payload?.checkIn ?? null,
+    preview: payload?.preview ?? null,
+    matchScore: matchScore ?? null,
+  };
+}
+
+async function handleScan(req, res, origin, body) {
+  try {
+    const timeoutMs = Number(body.timeoutMs) > 0 ? Number(body.timeoutMs) : 95000;
+    const templates = await fetchIdentifyTemplates();
+    if (templates.length === 0) {
+      sendJson(
+        res,
+        409,
+        {
+          error: {
+            code: 'NO_FINGERPRINT_TEMPLATES',
+            message: 'ยังไม่มีลายนิ้วมือที่ลงทะเบียนในระบบ',
+            details: [],
+            requestId: randomUUID(),
+          },
+        },
+        origin,
+        req,
+      );
+      return;
+    }
+
+    log(`scan templates=${templates.length} timeoutMs=${timeoutMs}`);
+    const capture = await withLock(() =>
+      captureOnce({
+        timeoutMs,
+        enrollCount: 1,
+        templates: templates.map((t) => ({
+          id: t.id,
+          memberId: t.memberId,
+          templateData: t.templateData,
+        })),
+      }),
+    );
+
+    if (!capture.identifiedMemberId) {
+      sendJson(
+        res,
+        404,
+        {
+          error: {
+            code: 'FINGERPRINT_NOT_RECOGNIZED',
+            message: 'ไม่พบลายนิ้วมือที่ตรงกันในระบบ',
+            details: [],
+            requestId: randomUUID(),
+          },
+        },
+        origin,
+        req,
+      );
+      return;
+    }
+
+    const matched = templates.find((t) => String(t.id) === String(capture.identifiedMemberId));
+    if (!matched) {
+      sendJson(
+        res,
+        404,
+        {
+          error: {
+            code: 'FINGERPRINT_MAPPING_NOT_FOUND',
+            message: 'ไม่พบข้อมูลการจับคู่ลายนิ้วมือในระบบ',
+            details: [],
+            requestId: randomUUID(),
+          },
+        },
+        origin,
+        req,
+      );
+      return;
+    }
+
+    const result = await checkInRecognizedMember(matched.memberId, capture.matchScore);
+    sendJson(res, 201, result, origin, req);
+  } catch (error) {
+    setProgress({ active: false, status: 'error' });
+    sendJson(
+      res,
+      error.statusCode || 500,
+      {
+        error: {
+          code: error.code || 'FINGERPRINT_DEVICE_ERROR',
+          message: error.message || 'device error',
+          details: error.details || [],
+          requestId: randomUUID(),
+        },
+      },
+      origin,
+      req,
+    );
+  }
+}
+
 const server = createServer(async (req, res) => {
   const origin = req.headers.origin || '';
   const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
@@ -348,6 +480,19 @@ const server = createServer(async (req, res) => {
     }
     log(`capture enrollCount=${body.enrollCount ?? 1} timeoutMs=${body.timeoutMs ?? 95000}`);
     await handleCapture(req, res, origin, body);
+    return;
+  }
+
+  if (req.method === 'POST' && p === '/api/v1/fingerprints/device/scan') {
+    let body = {};
+    try {
+      body = await readBody(req);
+    } catch {
+      sendJson(res, 400, { error: { code: 'INVALID_JSON', message: 'body ต้องเป็น JSON', details: [], requestId: randomUUID() } }, origin, req);
+      return;
+    }
+    log(`scan timeoutMs=${body.timeoutMs ?? 95000}`);
+    await handleScan(req, res, origin, body);
     return;
   }
 

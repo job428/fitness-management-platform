@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { fingerprintDeviceRequest } from './fingerprintDevice';
+
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1').replace(/\/$/, '');
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -199,7 +201,7 @@ function CheckInKioskPage() {
     setSuccess('');
 
     try {
-      const response = await apiRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
+      const response = await fingerprintDeviceRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
         method: 'POST',
         signal: abortController.signal,
       });
@@ -229,7 +231,7 @@ function CheckInKioskPage() {
     setError('');
     setSuccess('');
     try {
-      const response = await apiRequest<FingerprintMockScanResult & { matchScore: number | null }>('/fingerprints/device/scan', { method: 'POST', signal: abortController.signal });
+      const response = await fingerprintDeviceRequest<FingerprintMockScanResult & { matchScore: number | null }>('/fingerprints/device/scan', { method: 'POST', signal: abortController.signal });
       setScanResult(response.data);
       setPreview(response.preview);
       setSuccess(`ยืนยันตัวตนสำเร็จ${response.matchScore == null ? '' : ` (คะแนน ${response.matchScore})`}`);

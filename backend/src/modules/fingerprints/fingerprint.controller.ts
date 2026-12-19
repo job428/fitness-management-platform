@@ -298,6 +298,42 @@ export class FingerprintController {
     }
   };
 
+  /**
+   * Templates for local Windows ZK9500 bridge identify (includes templateData).
+   * Used only by the device agent — not the public enrollment list UI.
+   */
+  listIdentifyTemplates = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const expectedToken = process.env.FINGERPRINT_DEVICE_BRIDGE_TOKEN?.trim();
+      if (expectedToken) {
+        const auth = req.header('authorization') ?? '';
+        const got = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length).trim() : '';
+        if (got !== expectedToken) {
+          res.status(401).json({
+            error: {
+              code: 'FINGERPRINT_BRIDGE_UNAUTHORIZED',
+              message: 'โทเคนเครื่องสแกนไม่ถูกต้อง',
+              details: [],
+              requestId: randomUUID(),
+            },
+          });
+          return;
+        }
+      }
+
+      const allEnrollments = await this.service.listEnrollments();
+      const data: Array<{ id: number; memberId: string; templateData: string }> = [];
+      for (const item of allEnrollments) {
+        if (!item.templateData || item.qualityScore < 70) continue;
+        if (!(await this.service.memberExists(item.memberId))) continue;
+        data.push({ id: item.id, memberId: item.memberId, templateData: item.templateData });
+      }
+      res.status(200).json({ data });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   enrollMember = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const parsed = parseFingerprintEnrollmentBody(req.body as Record<string, unknown>);

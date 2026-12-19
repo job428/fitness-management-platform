@@ -12,6 +12,7 @@ export function createFingerprintRouter(): Router {
   router.post('/fingerprints/device/capture', controller.captureLiveFingerprint);
   router.post('/fingerprints/device/raw-capture', controller.rawCaptureLiveFingerprint);
   router.post('/fingerprints/device/scan', controller.scanLiveFingerprint);
+  router.get('/fingerprints/device/identify-templates', controller.listIdentifyTemplates);
   router.get('/fingerprints/enrollments', controller.listEnrollments);
   router.post('/fingerprints/enrollments', controller.enrollMember);
   router.delete('/fingerprints/enrollments/:id', controller.deleteEnrollment);

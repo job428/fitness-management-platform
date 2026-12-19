@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { DeviceApiError, fingerprintDeviceRequest, getApiBaseUrl } from './fingerprintDevice';
+
 type CheckInResponse = {
   preview?: {
     member?: { fullName?: string; memberCode?: string; avatarUrl?: string };
@@ -10,7 +12,7 @@ type CheckInResponse = {
   matchScore?: number | null;
 };
 
-const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1').replace(/\/$/, '');
+const apiBaseUrl = getApiBaseUrl();
 
 function formatTime(value?: string) {
   if (!value) return new Intl.DateTimeFormat('th-TH', { timeStyle: 'short' }).format(new Date());
@@ -65,18 +67,21 @@ async function playKioskTone(kind: 'success' | 'error') {
 type CheckInApiError = Error & { code?: string };
 
 async function scanFingerprint(signal: AbortSignal): Promise<CheckInResponse> {
-  const response = await fetch(`${apiBaseUrl}/fingerprints/device/scan`, {
-    method: 'POST',
-    signal,
-    headers: { 'Content-Type': 'application/json' },
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) {
-    const apiError = new Error(payload?.error?.message ?? 'Fingerprint scan failed') as CheckInApiError;
-    apiError.code = payload?.error?.code;
-    throw apiError;
+  try {
+    // Prefer local ZK9500 bridge on this Windows PC (same pattern as enrollment).
+    return await fingerprintDeviceRequest<CheckInResponse>('/fingerprints/device/scan', {
+      method: 'POST',
+      signal,
+      body: JSON.stringify({}),
+    });
+  } catch (error) {
+    if (error instanceof DeviceApiError) {
+      const apiError = new Error(error.message) as CheckInApiError;
+      if (error.code) apiError.code = error.code;
+      throw apiError;
+    }
+    throw error;
   }
-  return payload as CheckInResponse;
 }
 
 const READY_MESSAGE = 'พร้อมรับ QR หรือวางนิ้วบนเครื่องอ่าน';
