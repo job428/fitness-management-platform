@@ -14,6 +14,7 @@ import LinePaymentReviewPage from './LinePaymentReviewPage';
 import SettingsPage from './SettingsPage';
 import ReportsPage from './ReportsPage';
 import { playNotificationChime, unlockNotificationSound } from './notification-sound';
+import { fingerprintDeviceRequest } from './fingerprintDevice';
 
 type MemberStatus = 'Active' | 'Paused' | 'Expired' | 'Deleted';
 
@@ -262,7 +263,7 @@ async function captureFingerprintSample(
   timeoutMs = 45000,
   enrollCount = 1,
 ): Promise<FingerprintCaptureSample> {
-  const response = await apiRequest<{ data: FingerprintCaptureSample }>(
+  const response = await fingerprintDeviceRequest<{ data: FingerprintCaptureSample }>(
     '/fingerprints/device/capture',
     {
       method: 'POST',
@@ -1748,7 +1749,7 @@ function MemberDialog({
     let alive = true;
     const pollProgress = async () => {
       try {
-        const response = await apiRequest<{ data: { completed: number } }>(
+        const response = await fingerprintDeviceRequest<{ data: { completed: number } }>(
           '/fingerprints/device/progress',
         );
         if (alive) setLiveProgressCount(response.data.completed);

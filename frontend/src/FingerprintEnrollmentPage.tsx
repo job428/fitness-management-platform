@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import {
+  DeviceApiError,
+  fingerprintDeviceRequest,
+  getApiBaseUrl,
+} from './fingerprintDevice';
 
-const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1').replace(/\/$/, '');
-const configuredDeviceBaseUrl = (import.meta.env.VITE_FINGERPRINT_DEVICE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
-const localDeviceBaseUrl = 'http://127.0.0.1:4000/api/v1';
+const apiBaseUrl = getApiBaseUrl();
 const scanCountOptions = [4] as const;
 const defaultRequiredScanCount = 4;
 
@@ -18,8 +21,8 @@ class ApiRequestError extends Error {
   }
 }
 
-async function requestJson<T>(baseUrl: string, path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${baseUrl}${path}`, {
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -36,36 +39,22 @@ async function requestJson<T>(baseUrl: string, path: string, init?: RequestInit)
   return payload as T;
 }
 
-async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  return requestJson<T>(apiBaseUrl, path, init);
-}
-
-/** Capture/progress must hit the Windows host that has ZK9500 when API is remote Linux. */
+/** Capture/progress: local ZK9500 bridge on Windows first, else API host. */
 async function deviceRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const preferred = configuredDeviceBaseUrl || apiBaseUrl;
   try {
-    return await requestJson<T>(preferred, path, init);
+    return await fingerprintDeviceRequest<T>(path, init);
   } catch (error) {
-    const shouldFallback =
-          error instanceof ApiRequestError &&
-          error.code === 'FINGERPRINT_DEVICE_NOT_FOUND' &&
-          preferred !== localDeviceBaseUrl &&
-          !configuredDeviceBaseUrl;
-
-    if (!shouldFallback) throw error;
-
-    try {
-      return await requestJson<T>(localDeviceBaseUrl, path, init);
-    } catch (localError) {
-      if (localError instanceof ApiRequestError && localError.code === 'FINGERPRINT_DEVICE_NOT_FOUND') {
+    if (error instanceof DeviceApiError) {
+      if (error.code === 'FINGERPRINT_DEVICE_NOT_FOUND') {
         throw new ApiRequestError(
-          'ไม่พบเครื่องสแกน ZK9500 — เปิด backend บน Windows ที่เสียบเครื่องสแกน (พอร์ต 4000) แล้วลองใหม่',
-          localError.code,
-          localError.status,
+          'ไม่พบเครื่องสแกน ZK9500 — ติดตั้ง/เปิด zk9500-bridge บน Windows ที่เสียบเครื่องสแกน แล้วลองใหม่',
+          error.code,
+          error.status,
         );
       }
-      throw localError;
+      throw new ApiRequestError(error.message, error.code, error.status);
     }
+    throw error;
   }
 }
 

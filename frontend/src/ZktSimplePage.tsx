@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { fingerprintDeviceRequest } from './fingerprintDevice';
 
 type LiveFingerprintCapture = {
   provider: string;
@@ -9,25 +10,6 @@ type LiveFingerprintCapture = {
   imageDataUrl: string;
   imagePath: string;
 };
-
-const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1').replace(/\/$/, '');
-
-async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${apiBaseUrl}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-  });
-
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new Error(payload?.error?.message ?? `Request failed with status ${response.status}`);
-  }
-
-  return payload as T;
-}
 
 export function ZktSimplePage() {
   const [captureLoading, setCaptureLoading] = useState(false);
@@ -54,7 +36,7 @@ export function ZktSimplePage() {
     setSuccess('');
 
     try {
-      const response = await apiRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
+      const response = await fingerprintDeviceRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
         method: 'POST',
         signal: abortController.signal,
       });

@@ -29,3 +29,6 @@ backend/tools/vendor/Interception/
 **/publish/
 **/*.exe
 **/*.dll
+backend/tools/zk9500-bridge/bridge.log
+backend/tools/zk9500-bridge/**/*.log
+**/fingerprint-capture.png
