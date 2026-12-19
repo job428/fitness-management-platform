@@ -72,25 +72,35 @@ function parseKeyValuePayload(line) {
   return result;
 }
 
-function sendJson(res, status, body, origin) {
+function isAllowedOrigin(origin) {
+  if (!origin) return false;
+  if (ALLOWED_ORIGINS.includes('*') || ALLOWED_ORIGINS.includes(origin)) return true;
+  if (origin.startsWith('http://127.0.0.1') || origin.startsWith('http://localhost')) return true;
+  if (origin.endsWith('.kepsap.com') || origin.includes('dragongym')) return true;
+  return false;
+}
+
+/** CORS + Chrome Private Network Access (public HTTPS → 127.0.0.1). */
+function applyCors(headers, origin, req) {
+  if (!origin || !isAllowedOrigin(origin)) return;
+  headers['Access-Control-Allow-Origin'] = origin;
+  headers['Access-Control-Allow-Methods'] = 'GET,POST,OPTIONS';
+  headers['Access-Control-Allow-Headers'] =
+    req?.headers?.['access-control-request-headers'] || 'Content-Type, Authorization';
+  headers['Access-Control-Max-Age'] = '86400';
+  headers['Vary'] = 'Origin, Access-Control-Request-Headers';
+  // Required for Chrome PNA preflight from https://dragongym.kepsap.com → localhost
+  headers['Access-Control-Allow-Private-Network'] = 'true';
+}
+
+function sendJson(res, status, body, origin, req) {
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
   };
-  if (origin && (ALLOWED_ORIGINS.includes(origin) || ALLOWED_ORIGINS.includes('*'))) {
-    headers['Access-Control-Allow-Origin'] = origin;
-    headers['Access-Control-Allow-Methods'] = 'GET,POST,OPTIONS';
-    headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
-    headers['Access-Control-Max-Age'] = '86400';
-  } else if (!origin) {
-    // same-origin / curl
-  } else if (origin.startsWith('http://127.0.0.1') || origin.startsWith('http://localhost') || origin.endsWith('.kepsap.com') || origin.includes('dragongym')) {
-    headers['Access-Control-Allow-Origin'] = origin;
-    headers['Access-Control-Allow-Methods'] = 'GET,POST,OPTIONS';
-    headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
-  }
+  applyCors(headers, origin, req);
   res.writeHead(status, headers);
-  res.end(JSON.stringify(body));
+  res.end(status === 204 ? '' : JSON.stringify(body));
 }
 
 function readBody(req) {
@@ -273,7 +283,7 @@ async function handleCapture(req, res, origin, body) {
     const enrollCount = Number(body.enrollCount) >= 1 && Number(body.enrollCount) <= 10 ? Number(body.enrollCount) : 1;
     const templates = Array.isArray(body.templates) ? body.templates : [];
     const data = await withLock(() => captureOnce({ timeoutMs, enrollCount, templates }));
-    sendJson(res, 200, { data }, origin);
+    sendJson(res, 200, { data }, origin, req);
   } catch (error) {
     setProgress({ active: false, status: 'error' });
     sendJson(
@@ -288,6 +298,7 @@ async function handleCapture(req, res, origin, body) {
         },
       },
       origin,
+      req,
     );
   }
 }
@@ -298,7 +309,8 @@ const server = createServer(async (req, res) => {
   const p = url.pathname.replace(/\/+$/, '') || '/';
 
   if (req.method === 'OPTIONS') {
-    sendJson(res, 204, {}, origin);
+    // Answer PNA + CORS preflight before any real capture work.
+    sendJson(res, 204, {}, origin, req);
     return;
   }
 
@@ -316,12 +328,13 @@ const server = createServer(async (req, res) => {
         port: PORT,
       },
       origin,
+      req,
     );
     return;
   }
 
   if (req.method === 'GET' && p === '/api/v1/fingerprints/device/progress') {
-    sendJson(res, 200, { data: progress }, origin);
+    sendJson(res, 200, { data: progress }, origin, req);
     return;
   }
 
@@ -330,7 +343,7 @@ const server = createServer(async (req, res) => {
     try {
       body = await readBody(req);
     } catch {
-      sendJson(res, 400, { error: { code: 'INVALID_JSON', message: 'body ต้องเป็น JSON', details: [], requestId: randomUUID() } }, origin);
+      sendJson(res, 400, { error: { code: 'INVALID_JSON', message: 'body ต้องเป็น JSON', details: [], requestId: randomUUID() } }, origin, req);
       return;
     }
     log(`capture enrollCount=${body.enrollCount ?? 1} timeoutMs=${body.timeoutMs ?? 95000}`);
@@ -338,7 +351,7 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  sendJson(res, 404, { error: { code: 'NOT_FOUND', message: `ไม่พบ ${p}`, details: [], requestId: randomUUID() } }, origin);
+  sendJson(res, 404, { error: { code: 'NOT_FOUND', message: `ไม่พบ ${p}`, details: [], requestId: randomUUID() } }, origin, req);
 });
 
 server.listen(PORT, HOST, () => {
