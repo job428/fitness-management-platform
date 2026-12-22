@@ -35,6 +35,8 @@ internal sealed class PocHostForm : Form
     private bool _enrollMode;
     private int _lastQuality;
     private string? _lastImagePath;
+    /// <summary>True after we already beeped for the current finger-on-sensor attempt.</summary>
+    private bool _fingerDetectBeeped;
 
     public PocHostForm()
     {
@@ -143,6 +145,10 @@ internal sealed class PocHostForm : Form
             TurnOnGreenLight();
             WriteLine($"INFO|step=3|action={(_enrollMode ? "enroll" : "capture")}|count={enrollCount}|state=waiting-for-finger");
             WriteLine($"PROMPT|Place one finger on the ZK9500 {_enrollMode switch { true => "for enrollment", false => "now" }}");
+            // Short ready chirp so staff know the sensor is live.
+            BeepDevice(pulseMs: 25);
+            try { Console.Beep(1200, 35); } catch { /* best-effort */ }
+            WriteLine("INFO|step=beep|reason=ready");
             _timeoutTimer.Start();
         }
         catch (Exception ex)
@@ -157,6 +163,8 @@ internal sealed class PocHostForm : Form
     {
         var lastQuality = SafeRead(() => _sensor.LastQuality) ?? 0;
         _lastQuality = lastQuality;
+        // FeatureInfo often arrives slightly after image; beep here if image path missed it.
+        BeepOnFingerDetected();
         WriteLine($"QUALITY|event={e.aQuality}|lastQuality={lastQuality}");
     }
 
@@ -164,6 +172,8 @@ internal sealed class PocHostForm : Form
     {
         _lastQuality = SafeRead(() => _sensor.LastQuality) ?? 0;
         _lastImagePath = SaveCurrentFingerprintImage();
+        BeepOnFingerDetected();
+        BeepSuccess();
 
         if (_enrollMode)
         {
@@ -177,6 +187,8 @@ internal sealed class PocHostForm : Form
                 WriteLine($"RESULT|status=ok|step=identify|fid={duplicateId}|score={duplicateScore}|processed={duplicateProcessed}");
             }
             WriteLine($"INFO|step=enroll-capture|quality={_lastQuality}|imagePath={Escape(_lastImagePath ?? GetCaptureImagePath())}");
+            // Allow next enroll sample to beep again when finger returns.
+            _fingerDetectBeeped = false;
             return;
         }
 
@@ -196,6 +208,7 @@ internal sealed class PocHostForm : Form
         {
             _captureComplete = false;
             _lastImagePath = null;
+            _fingerDetectBeeped = false;
             BeginInvoke(new Action(() =>
             {
                 try
@@ -273,7 +286,59 @@ internal sealed class PocHostForm : Form
 
     private void Sensor_OnImageReceived(object sender, AxZKFPEngXControl.IZKFPEngXEvents_OnImageReceivedEvent e)
     {
-        // No UI preview in the console PoC.
+        // Earliest hardware event when a finger is on the sensor — beep immediately.
+        BeepOnFingerDetected();
+    }
+
+    /// <summary>Device buzzer via ZK ControlSensor(13). Debounced once per finger attempt.</summary>
+    private void BeepOnFingerDetected()
+    {
+        if (_fingerDetectBeeped || _captureComplete)
+        {
+            return;
+        }
+
+        _fingerDetectBeeped = true;
+        BeepDevice(pulseMs: 40);
+        try
+        {
+            // Local PC speaker backup so feedback is instant even if USB buzzer lags.
+            Console.Beep(1800, 50);
+        }
+        catch
+        {
+            // Console may not support Beep in some hosts.
+        }
+        WriteLine("INFO|step=beep|reason=finger-detected");
+    }
+
+    private void BeepSuccess()
+    {
+        BeepDevice(pulseMs: 60);
+        try
+        {
+            Console.Beep(2400, 70);
+        }
+        catch
+        {
+            // Best-effort.
+        }
+        WriteLine("INFO|step=beep|reason=capture-ok");
+    }
+
+    private void BeepDevice(int pulseMs = 40)
+    {
+        try
+        {
+            // Sample demo: ControlSensor(13,1) on, sleep, ControlSensor(13,0) off.
+            _sensor.ControlSensor(13, 1);
+            System.Threading.Thread.Sleep(Math.Clamp(pulseMs, 20, 120));
+            _sensor.ControlSensor(13, 0);
+        }
+        catch (Exception ex)
+        {
+            WriteLine($"WARN|step=beep|error={Escape(ex.Message)}");
+        }
     }
 
     private string GetCaptureImagePath()
@@ -351,7 +416,8 @@ internal sealed class PocHostForm : Form
         try
         {
             _sensor.ControlSensor(11, 1);
-            System.Threading.Thread.Sleep(100);
+            // Short pulse only — long sleep delayed first capture feedback.
+            System.Threading.Thread.Sleep(30);
             WriteLine("INFO|step=control-sensor|green=on");
         }
         catch (Exception ex)
