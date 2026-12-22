@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { getAuthToken, clearAuthToken } from './api';
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1').replace(/\/$/, '');
 
@@ -8,10 +9,16 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     headers: {
       'Content-Type': 'application/json',
       ...(init?.headers ?? {}),
+      ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}),
     },
   });
 
   const payload = await response.json().catch(() => null);
+  if (response.status === 401) {
+    clearAuthToken();
+    if (!window.location.pathname.startsWith('/login')) window.location.assign('/login');
+  }
+
   if (!response.ok) {
     const error = payload?.error;
     throw new Error(error?.message ?? `Request failed with status ${response.status}`);
@@ -109,13 +116,11 @@ export function CheckInPage() {
   }, []);
 
   useEffect(() => {
-    const stream = new EventSource(`${apiBaseUrl}/scanner-events/stream`);
+    let closed = false;
+    let stream: EventSource | null = null;
+    let retryTimer: number | null = null;
 
-    stream.onopen = () => {
-      setConnected(true);
-    };
-
-    stream.onmessage = (event) => {
+    const handleMessage = (event: MessageEvent<string>) => {
       try {
         const payload = JSON.parse(event.data) as ScanEvent;
         setLastActivity(new Date());
@@ -123,7 +128,15 @@ export function CheckInPage() {
         if (payload.result === 'accepted' && payload.checkIn?.record) {
           const item = payload.checkIn.record;
           setCurrent(item);
-          setCurrentAvatar(payload.checkIn.preview?.member?.avatarUrl || item.avatarUrl || '');
+          const incomingAvatar = payload.checkIn.preview?.member?.avatarUrl || item.avatarUrl || '';
+          setCurrentAvatar(incomingAvatar);
+          if (!incomingAvatar && item.memberId) {
+            void apiRequest<{ data: { avatarUrl?: string } }>(`/members/${encodeURIComponent(item.memberId)}`)
+              .then((response) => {
+                if (response.data?.avatarUrl) setCurrentAvatar(response.data.avatarUrl);
+              })
+              .catch(() => undefined);
+          }
           setCurrentUnlimited(Boolean(payload.checkIn.preview?.currentMembership?.package?.isUnlimited));
           setCurrentRemaining(
             item.remainingVisitsAfter ?? payload.checkIn.preview?.currentMembership?.remainingVisits ?? null,
@@ -147,11 +160,29 @@ export function CheckInPage() {
       }
     };
 
-    stream.onerror = () => {
-      setConnected(false);
+    const connect = () => {
+      if (closed) return;
+      stream?.close();
+      stream = new EventSource(`${apiBaseUrl}/scanner-events/stream`);
+      stream.onopen = () => setConnected(true);
+      stream.onmessage = handleMessage;
+      stream.onerror = () => {
+        setConnected(false);
+        stream?.close();
+        stream = null;
+        if (closed) return;
+        if (retryTimer != null) window.clearTimeout(retryTimer);
+        retryTimer = window.setTimeout(connect, 1500);
+      };
     };
 
-    return () => stream.close();
+    connect();
+
+    return () => {
+      closed = true;
+      if (retryTimer != null) window.clearTimeout(retryTimer);
+      stream?.close();
+    };
   }, []);
 
   return (

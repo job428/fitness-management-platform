@@ -12,7 +12,15 @@ export class LineRegistrationController {
   constructor(private readonly service = new LineRegistrationService()) {}
   config = async (_req: Request, res: Response, next: NextFunction) => { try { res.json({ data: await this.service.getConfig() }); } catch (e) { next(e); } };
   submit = async (req: Request, res: Response, next: NextFunction) => { try { res.status(201).json({ data: await this.service.submit(req.body) }); } catch (e) { if (e instanceof LineRegistrationError) errorResponse(res, e); else next(e); } };
-  list = async (req: Request, res: Response, next: NextFunction) => { try { res.json({ data: await this.service.list(typeof req.query.status === 'string' ? req.query.status : undefined) }); } catch (e) { next(e); } };
+  list = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.json({ data: await this.service.list(typeof req.query.status === 'string' ? req.query.status : undefined) });
+    } catch (e) {
+      next(e);
+    }
+  };
   approve = async (req: Request, res: Response, next: NextFunction) => { try { res.json({ data: await this.service.approve(String(req.params.id)) }); } catch (e) { if (e instanceof LineRegistrationError) errorResponse(res, e); else next(e); } };
   reject = async (req: Request, res: Response, next: NextFunction) => { try { res.json({ data: await this.service.reject(String(req.params.id), String(req.body?.reason ?? '')) }); } catch (e) { if (e instanceof LineRegistrationError) errorResponse(res, e); else next(e); } };
   issueQr = async (req: Request, res: Response, next: NextFunction) => { try { res.json({ data: await this.service.issueQr(String(req.body?.lineUserId ?? '')) }); } catch (e) { if (e instanceof LineRegistrationError) errorResponse(res, e); else next(e); } };

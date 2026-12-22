@@ -11,11 +11,23 @@ export class LineRegistrationRepository {
       first_name VARCHAR(100) NOT NULL, last_name VARCHAR(100) NOT NULL, phone VARCHAR(30) NOT NULL,
       gender VARCHAR(16) NOT NULL, birth_date DATE NULL, branch VARCHAR(100) NOT NULL,
       package_id BIGINT UNSIGNED NOT NULL, slip_data_url LONGTEXT NOT NULL,
+      avatar_data_url LONGTEXT NULL,
       status VARCHAR(16) NOT NULL DEFAULT 'Pending', rejection_reason TEXT NULL,
       member_id VARCHAR(36) NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       reviewed_at TIMESTAMP NULL, PRIMARY KEY(id), KEY idx_line_user(line_user_id), KEY idx_status(status)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     await this.ensureMemberIdColumn();
+    await this.ensureAvatarColumn();
+  }
+
+  private async ensureAvatarColumn(): Promise<void> {
+    const [rows] = await mysqlPool.query<RowDataPacket[]>(
+      `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'line_registrations' AND COLUMN_NAME = 'avatar_data_url' LIMIT 1`,
+    );
+    if (!rows[0]) {
+      await mysqlPool.query(`ALTER TABLE line_registrations ADD COLUMN avatar_data_url LONGTEXT NULL AFTER slip_data_url`);
+    }
   }
 
   // members.id is a UUID, so member_id must be VARCHAR; older installs created it as BIGINT.
@@ -32,9 +44,9 @@ export class LineRegistrationRepository {
 
   async create(input: LineRegistrationInput): Promise<number> {
     const [result] = await mysqlPool.execute<ResultSetHeader>(
-      `INSERT INTO line_registrations (line_user_id, first_name, last_name, phone, gender, birth_date, branch, package_id, slip_data_url)
-       VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?)`,
-      [input.lineUserId, input.firstName, input.lastName, input.phone, input.gender, input.birthDate ?? '', input.branch, input.packageId, input.slipDataUrl],
+      `INSERT INTO line_registrations (line_user_id, first_name, last_name, phone, gender, birth_date, branch, package_id, slip_data_url, avatar_data_url)
+       VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?)`,
+      [input.lineUserId, input.firstName, input.lastName, input.phone, input.gender, input.birthDate ?? '', input.branch, input.packageId, input.slipDataUrl, input.avatarDataUrl ?? null],
     );
     return result.insertId;
   }
@@ -70,12 +82,15 @@ export class LineRegistrationRepository {
   }
 }
 
-export function mapRegistration(row: JoinedRow): RegistrationListItem {
+export function mapRegistration(row: JoinedRow, options?: { includeSlip?: boolean }): RegistrationListItem {
+  const includeSlip = options?.includeSlip !== false;
   return {
     id: row.id, lineUserId: row.line_user_id, firstName: row.first_name, lastName: row.last_name,
     phone: row.phone, gender: row.gender, birthDate: row.birth_date ?? '', branch: row.branch,
     packageId: String(row.package_id), packageName: row.package_name ?? '-', packagePrice: Number(row.package_price ?? 0),
-    slipDataUrl: row.slip_data_url, status: row.status, rejectionReason: row.rejection_reason ?? '', memberId: row.member_id,
+    // Keep slip for admin review UI; avatar stays server-side only for member creation.
+    slipDataUrl: includeSlip ? row.slip_data_url : '',
+    status: row.status, rejectionReason: row.rejection_reason ?? '', memberId: row.member_id,
     createdAt: new Date(row.created_at).toISOString(), reviewedAt: row.reviewed_at ? new Date(row.reviewed_at).toISOString() : null,
   };
 }

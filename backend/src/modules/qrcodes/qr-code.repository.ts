@@ -59,6 +59,14 @@ export class QrCodeRepository {
     return result.affectedRows === 1;
   }
 
+  /** บันทึกเวลาใช้งานล่าสุด โดยไม่ล็อกให้ใช้ได้ครั้งเดียว */
+  async touchUsed(id: number): Promise<void> {
+    await mysqlPool.query<ResultSetHeader>(
+      `UPDATE member_qr_tokens SET used_at = UTC_TIMESTAMP() WHERE id = ? AND expires_at > UTC_TIMESTAMP()`,
+      [id],
+    );
+  }
+
   // คืนโทเคนกลับให้ใช้ได้อีกครั้ง (ใช้เมื่อเช็คอินล้มเหลวหลังจองโทเคนไปแล้ว)
   async release(id: number): Promise<void> {
     await mysqlPool.query<ResultSetHeader>(`UPDATE member_qr_tokens SET used_at = NULL WHERE id = ?`, [id]);

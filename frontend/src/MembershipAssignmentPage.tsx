@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { getAuthToken, clearAuthToken } from './api';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1').replace(/\/$/, '');
 
@@ -79,12 +80,18 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
     headers: {
       'Content-Type': 'application/json',
       ...(options.headers ?? {}),
+      ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}),
     },
     ...options,
   });
 
   const text = await response.text();
   const data = text ? (JSON.parse(text) as unknown as T & ApiErrorResponse) : (null as unknown as T & ApiErrorResponse);
+
+  if (response.status === 401) {
+    clearAuthToken();
+    if (!window.location.pathname.startsWith('/login')) window.location.assign('/login');
+  }
 
   if (!response.ok) {
     const message = data?.error?.message ?? `Request failed with status ${response.status}`;

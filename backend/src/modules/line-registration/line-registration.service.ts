@@ -53,7 +53,9 @@ export class LineRegistrationService {
     await this.ensureReady();
     if (!/^U[0-9a-f]{32}$/i.test(input.lineUserId)) throw new LineRegistrationError('INVALID_LINE_USER_ID', 'LINE User ID ไม่ถูกต้อง');
     if (!input.firstName.trim() || !input.lastName.trim() || !input.phone.trim() || !input.slipDataUrl.startsWith('data:image/')) throw new LineRegistrationError('INVALID_REGISTRATION', 'กรุณากรอกข้อมูลและแนบรูปสลิปให้ครบ');
+    if (input.avatarDataUrl && !input.avatarDataUrl.startsWith('data:image/')) throw new LineRegistrationError('INVALID_AVATAR', 'รูปสมาชิกไม่ถูกต้อง');
     if (input.slipDataUrl.length > 8_000_000) throw new LineRegistrationError('SLIP_TOO_LARGE', 'รูปสลิปมีขนาดใหญ่เกินไป');
+    if (input.avatarDataUrl && input.avatarDataUrl.length > 8_000_000) throw new LineRegistrationError('AVATAR_TOO_LARGE', 'รูปสมาชิกมีขนาดใหญ่เกินไป');
     const packageId = Number(input.packageId);
     const selectedPackage = await this.packageService.getPackageById(packageId);
     if (!selectedPackage || selectedPackage.status !== 'Active') throw new LineRegistrationError('PACKAGE_NOT_FOUND', 'ไม่พบแพ็กเกจที่เลือก', 404);
@@ -63,19 +65,19 @@ export class LineRegistrationService {
     const created = await this.repository.findById(String(id));
     if (!created) throw new Error('สร้างรายการลงทะเบียนไม่สำเร็จ');
     const mapped = mapRegistration(created);
-    // แจ้งเตือนคอนโซลแบบเรียลไทม์ว่ามีลูกค้าสมัครใหม่
-    appEvents.emit(LINE_REGISTRATION_CREATED, mapped);
+    // SSE notification should stay small; admin UI refreshes pending list separately.
+    appEvents.emit(LINE_REGISTRATION_CREATED, mapRegistration(created, { includeSlip: false }));
     return mapped;
   }
 
-  async list(status?: string): Promise<RegistrationListItem[]> { await this.ensureReady(); return (await this.repository.list(status)).map(mapRegistration); }
+  async list(status?: string): Promise<RegistrationListItem[]> { await this.ensureReady(); return (await this.repository.list(status)).map((row) => mapRegistration(row)); }
 
   async approve(id: string): Promise<RegistrationListItem> {
     await this.ensureReady();
     const row = await this.repository.findById(id);
     if (!row) throw new LineRegistrationError('REGISTRATION_NOT_FOUND', 'ไม่พบรายการลงทะเบียน', 404);
     if (row.status !== 'Pending') throw new LineRegistrationError('REGISTRATION_ALREADY_REVIEWED', 'รายการนี้ถูกตรวจสอบแล้ว');
-    const member = await this.memberService.createMember({ firstName: row.first_name, lastName: row.last_name, phone: row.phone, gender: row.gender, birthDate: row.birth_date ?? '', branch: row.branch, membership: membershipForPackage(Number(row.duration_days) || 30), startDate: new Date().toISOString().slice(0, 10), notes: `LINE User ID: ${row.line_user_id}; Package ID: ${row.package_id}`, avatarUrl: '' });
+    const member = await this.memberService.createMember({ firstName: row.first_name, lastName: row.last_name, phone: row.phone, gender: row.gender, birthDate: row.birth_date ?? '', branch: row.branch, membership: membershipForPackage(Number(row.duration_days) || 30), startDate: new Date().toISOString().slice(0, 10), notes: `LINE User ID: ${row.line_user_id}; Package ID: ${row.package_id}`, avatarUrl: row.avatar_data_url ?? '' });
     await this.repository.approve(id, String(member.id));
     // ออกแพ็กเกจสมาชิกให้ทันทีจากแพ็กเกจที่ลูกค้าเลือกไว้ ไม่งั้นสแกน QR เช็คอินจะไม่ผ่าน
     let membershipWarning: string | undefined;
@@ -93,7 +95,7 @@ export class LineRegistrationService {
     try { const runtime = await this.settingsService.getRuntime(); await linkRichMenu(row.line_user_id, runtime.lineChannelAccessToken, runtime.approvedRichMenuId); } catch (error) { console.error(error); }
     const updated = await this.repository.findById(id);
     if (!updated) throw new Error('อ่านรายการหลังอนุมัติไม่สำเร็จ');
-    const approved = mapRegistration(updated);
+    const approved = mapRegistration(updated, { includeSlip: false });
     appEvents.emit(LINE_REGISTRATION_APPROVED, approved);
     return membershipWarning ? { ...approved, membershipWarning } : approved;
   }
@@ -101,7 +103,7 @@ export class LineRegistrationService {
   async reject(id: string, reason: string): Promise<RegistrationListItem> {
     await this.ensureReady(); await this.repository.reject(id, reason.trim() || 'สลิปไม่ผ่านการตรวจสอบ');
     const updated = await this.repository.findById(id); if (!updated) throw new LineRegistrationError('REGISTRATION_NOT_FOUND', 'ไม่พบรายการลงทะเบียน', 404);
-    const rejected = mapRegistration(updated);
+    const rejected = mapRegistration(updated, { includeSlip: false });
     appEvents.emit(LINE_REGISTRATION_REJECTED, rejected);
     return rejected;
   }

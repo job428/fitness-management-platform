@@ -71,6 +71,34 @@ export class MemberController {
     }
   };
 
+  /** Public kiosk card: only safe display fields for check-in screens. */
+  getKioskMemberCard = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const id = parseMemberId(req.params.id);
+      if (!id) {
+        sendValidationError(res, [{ field: 'id', reason: 'must be a non-empty member id' }], 'Invalid member id');
+        return;
+      }
+
+      const member = await this.service.getMemberById(id);
+      if (!member || member.isDeleted) {
+        sendNotFoundError(res, 'Member not found');
+        return;
+      }
+
+      res.status(200).json({
+        data: {
+          id: member.id,
+          memberCode: member.memberCode,
+          fullName: member.fullName ?? `${member.firstName} ${member.lastName}`.trim(),
+          avatarUrl: member.avatarUrl ?? '',
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   createMember = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const parsed = parseMemberCreateBody(req.body as Record<string, unknown>);

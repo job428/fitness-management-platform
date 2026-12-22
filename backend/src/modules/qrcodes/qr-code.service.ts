@@ -91,14 +91,13 @@ export class QrCodeService {
     const payload = decode(token);
     if (!payload) throw new QrCodeError('QR_INVALID_OR_EXPIRED', 'QR นี้ไม่ถูกต้องหรือหมดอายุแล้ว');
     const stored = await this.repository.findValid(token) ?? await this.repository.findValid(canonicalizeToken(token));
-    if (!stored) throw new QrCodeError('QR_ALREADY_USED_OR_EXPIRED', 'QR code has already been used or expired');
+    if (!stored) throw new QrCodeError('QR_INVALID_OR_EXPIRED', 'QR นี้ไม่ถูกต้องหรือหมดอายุแล้ว');
 
-    // สแกน QR ใบเดิมซ้ำ (เช่นเครื่องสแกนยิงค่าซ้ำ หรือพนักงานสแกนอีกรอบ)
-    // ให้ตอบกลับว่าเช็คอินสำเร็จเหมือนเดิม — ห้ามสร้างรายการใหม่และห้ามขึ้น error
-    if (stored.used_at) {
-      const duplicate = await this.resolveRecentCheckIn(payload.memberId);
-      if (duplicate) return duplicate;
-      throw new QrCodeError('QR_ALREADY_USED_OR_EXPIRED', 'QR นี้ถูกใช้ไปแล้วหรือหมดอายุ');
+    // สแกนซ้ำในหน้าต่างสั้น ๆ → ตอบสำเร็จของรอบเดิม ไม่สร้างเช็กอินซ้ำ
+    const duplicate = await this.resolveRecentCheckIn(payload.memberId);
+    if (duplicate) {
+      await this.repository.touchUsed(stored.id);
+      return duplicate;
     }
 
     const preview = await this.checkInService.preview(payload.memberId);
@@ -115,20 +114,12 @@ export class QrCodeService {
       );
     }
 
-    // จองโทเคนก่อนแบบ atomic — ถ้าสองคำขอเข้ามาพร้อมกันจะมีตัวเดียวที่จองได้
-    const claimed = await this.repository.markUsed(stored.id);
-    if (!claimed) {
-      const duplicate = await this.resolveRecentCheckIn(payload.memberId);
-      if (duplicate) return duplicate;
-      throw new QrCodeError('QR_ALREADY_USED', 'QR นี้ถูกใช้ไปแล้ว');
-    }
-
+    // QR ใช้ซ้ำได้จนกว่าจะหมดอายุ — บันทึกแค่เวลาใช้งานล่าสุด
     try {
       const checkIn = await this.checkInService.checkIn({ memberId: payload.memberId, remark: 'QR code check-in' });
-      return { ...checkIn, qr: { memberId: payload.memberId, used: true } };
+      await this.repository.touchUsed(stored.id);
+      return { ...checkIn, qr: { memberId: payload.memberId, used: true, reusable: true } };
     } catch (error) {
-      // เช็คอินไม่สำเร็จ → คืนโทเคน ให้สแกนใหม่ได้ ไม่ต้องออก QR ใหม่
-      await this.repository.release(stored.id);
       throw error;
     }
   }

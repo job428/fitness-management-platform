@@ -2,6 +2,9 @@
 
 Monorepo foundation for a multi-tenant fitness management web application.
 
+> **For AI agents / multi-agent handoff:** read [`AGENTS.md`](./AGENTS.md) first.
+> It is the current source of truth for features, auth, APIs, deploy, and pitfalls.
+
 ## Structure
 
 - `frontend/` — React + Vite + TypeScript + Tailwind CSS

@@ -189,7 +189,7 @@ export function parseMemberCreateBody(raw: Record<string, unknown>): ParsedMembe
 
   if (!firstName) errors.push({ field: 'firstName', reason: 'is required' });
   if (!lastName) errors.push({ field: 'lastName', reason: 'is required' });
-  if (phone && !/^0\d{8,9}$/.test(phone.replace(/[-\s]/g, ''))) {
+  if (phone && !/^0\d{8,11}$/.test(phone.replace(/[-\s]/g, ''))) {
     errors.push({ field: 'phone', reason: 'must be a valid Thai mobile phone number' });
   }
   if (!gender) errors.push({ field: 'gender', reason: `must be one of: ${Array.from(memberGenders).join(', ')}` });

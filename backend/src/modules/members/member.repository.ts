@@ -60,6 +60,23 @@ export class MemberRepository {
     await mysqlPool.query(`ALTER TABLE members ADD COLUMN ${columnName} ${definition}`);
   }
 
+  private async ensureAvatarUrlLongText(): Promise<void> {
+    const [rows] = await mysqlPool.query<Array<RowDataPacket & { DATA_TYPE?: string }>>(
+      `
+      SELECT DATA_TYPE
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'members'
+        AND COLUMN_NAME = 'avatar_url'
+      LIMIT 1
+      `,
+    );
+    const dataType = String(rows[0]?.DATA_TYPE ?? '').toLowerCase();
+    if (dataType && dataType !== 'longtext') {
+      await mysqlPool.query(`ALTER TABLE members MODIFY COLUMN avatar_url LONGTEXT NULL`);
+    }
+  }
+
   async ensureSchema(): Promise<void> {
     await this.ensureTableEncoding('members');
     await mysqlPool.query(`
@@ -76,7 +93,7 @@ export class MemberRepository {
         membership_type VARCHAR(32) NULL,
         start_date DATE NOT NULL,
         notes TEXT NULL,
-        avatar_url TEXT NULL,
+        avatar_url LONGTEXT NULL,
         status VARCHAR(16) NOT NULL DEFAULT 'Active',
         last_check_in VARCHAR(100) NOT NULL DEFAULT 'Never',
         expired_at DATE NOT NULL,
@@ -117,7 +134,8 @@ export class MemberRepository {
     `);
 
     await this.ensureColumn('notes', 'TEXT NULL');
-    await this.ensureColumn('avatar_url', 'TEXT NULL');
+    await this.ensureColumn('avatar_url', 'LONGTEXT NULL');
+    await this.ensureAvatarUrlLongText();
     await this.ensureColumn('branch', "VARCHAR(100) NULL");
     await this.ensureColumn('membership', "VARCHAR(32) NULL");
     await this.ensureColumn('start_date', 'DATE NULL');

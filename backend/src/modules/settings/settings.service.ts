@@ -47,4 +47,9 @@ export class SettingsService {
   }
 
   async save(input: Partial<SettingMap>) { await this.ensureReady(); const values = { ...input }; if (!values.LINE_CHANNEL_ACCESS_TOKEN) delete values.LINE_CHANNEL_ACCESS_TOKEN; await this.repository.upsert(values); return this.getPublic(); }
+
+  async resetRichMenu(lineUserId: string) {
+    const { unlinkRichMenu } = await import('../line/line-user-link.service.js');
+    return unlinkRichMenu(lineUserId);
+  }
 }

@@ -49,4 +49,9 @@ export const env = {
     accountNumber: process.env.PAYMENT_ACCOUNT_NUMBER ?? 'กรุณาตั้งค่า PAYMENT_ACCOUNT_NUMBER',
     qrCodeUrl: process.env.PAYMENT_QR_CODE_URL ?? '',
   },
+  auth: {
+    // Used only to seed the first owner when the admins table is empty.
+    bootstrapUsername: process.env.ADMIN_BOOTSTRAP_USERNAME ?? 'admin',
+    bootstrapPassword: process.env.ADMIN_BOOTSTRAP_PASSWORD ?? 'ChangeMeNow!',
+  },
 } as const;

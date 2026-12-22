@@ -90,6 +90,11 @@ body {
 .customer-kiosk__member-photo img { width: 100%; height: 100%; object-fit: cover; }
 .customer-kiosk__footer { justify-content: center; gap: .7rem; padding-bottom: 1.4rem; color: #64748b; font-size: .72rem; letter-spacing: .04em; }
 .customer-kiosk__status-dot { width: .45rem; height: .45rem; border-radius: 50%; background: #4ade80; box-shadow: 0 0 1rem #4ade80; }
+.customer-kiosk__status-list { display: flex; flex-wrap: wrap; gap: .75rem 1.1rem; align-items: center; justify-content: center; }
+.customer-kiosk__status-item { display: inline-flex; align-items: center; gap: .45rem; }
+.customer-kiosk__status-item.is-offline { color: #fb7185; }
+.customer-kiosk__status-item.is-offline .customer-kiosk__status-dot { background: #fb7185; box-shadow: 0 0 1rem rgba(251, 113, 133, .55); }
+.customer-kiosk__status-item.is-online { color: #86efac; }
 @media (max-width: 760px) {
   .customer-kiosk__result { grid-template-columns: 1fr; width: min(100%, 30rem); }
   .customer-kiosk__result > div { min-height: 9rem; }

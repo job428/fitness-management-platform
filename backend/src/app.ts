@@ -4,6 +4,8 @@ import type { NextFunction, Request, Response } from 'express';
 
 import { env } from './config/env.js';
 import { pingDatabase } from './db/mysql.js';
+import { createAuthRouter } from './modules/auth/auth.routes.js';
+import { requireAdminAuth } from './modules/auth/auth.middleware.js';
 import { createMemberRouter } from './modules/members/member.routes.js';
 import { createPackageRouter } from './modules/packages/package.routes.js';
 import { createMembershipRouter } from './modules/memberships/membership.routes.js';
@@ -53,7 +55,7 @@ app.use(
     },
   }),
 );
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '12mb' }));
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'backend' });
@@ -72,6 +74,8 @@ app.get('/api/health/db', async (_req: Request, res: Response) => {
   }
 });
 
+app.use('/api/v1', requireAdminAuth);
+app.use('/api/v1', createAuthRouter());
 app.use('/api/v1', createMemberRouter());
 app.use('/api/v1', createPackageRouter());
 app.use('/api/v1', createMembershipRouter());

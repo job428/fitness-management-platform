@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getAuthToken, clearAuthToken } from './api';
+
+function authHeaders(extra: HeadersInit = {}): HeadersInit {
+  const token = getAuthToken();
+  return { ...extra, ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+}
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1').replace(/\/$/, '');
 
@@ -130,7 +136,7 @@ export default function ReportsPage() {
     try {
       const response = await fetch(
         `${API_BASE_URL}/reports/overview?from=${encodeURIComponent(nextRange.from)}&to=${encodeURIComponent(nextRange.to)}`,
-        { signal: controller.signal },
+        { signal: controller.signal, headers: authHeaders() },
       );
       const payload = (await response.json()) as { data?: ReportOverview; error?: { message?: string } };
 
@@ -162,6 +168,7 @@ export default function ReportsPage() {
     try {
       const response = await fetch(
         `${API_BASE_URL}/reports/export?type=${type}&from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`,
+        { headers: authHeaders() },
       );
 
       if (!response.ok) {
@@ -213,7 +220,7 @@ export default function ReportsPage() {
   const loadFinance = useCallback(async () => {
     setFinanceLoading(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/finance?from=${range.from}&to=${range.to}`);
+      const response = await fetch(`${API_BASE_URL}/finance?from=${range.from}&to=${range.to}`, { headers: authHeaders() });
       const payload = await response.json();
       if (!response.ok) {
         throw new Error(payload?.error?.message ?? 'โหลดข้อมูลรายรับ-รายจ่ายไม่สำเร็จ');
@@ -280,9 +287,7 @@ export default function ReportsPage() {
 
     setSaving(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/finance`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const response = await fetch(`${API_BASE_URL}/finance`, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           type: draft.type,
           category: draft.category,
@@ -310,7 +315,7 @@ export default function ReportsPage() {
   const handleDeleteEntry = async (entry: FinanceEntry) => {
     setDeletingId(entry.id);
     try {
-      const response = await fetch(`${API_BASE_URL}/finance/${entry.id}`, { method: 'DELETE' });
+      const response = await fetch(`${API_BASE_URL}/finance/${entry.id}`, { method: 'DELETE', headers: authHeaders() });
       if (!response.ok) {
         const payload = await response.json().catch(() => null);
         throw new Error(payload?.error?.message ?? 'ลบรายการไม่สำเร็จ');

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { getAuthToken, clearAuthToken } from './api';
 
 import { fingerprintDeviceRequest } from './fingerprintDevice';
 
@@ -11,10 +12,16 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     headers: {
       'Content-Type': 'application/json',
       ...(init?.headers ?? {}),
+      ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}),
     },
   });
 
   const payload = await response.json().catch(() => null);
+  if (response.status === 401) {
+    clearAuthToken();
+    if (!window.location.pathname.startsWith('/login')) window.location.assign('/login');
+  }
+
   if (!response.ok) {
     const error = payload?.error;
     throw new Error(error?.message ?? `Request failed with status ${response.status}`);

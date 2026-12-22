@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { getAuthToken, clearAuthToken } from './api';
 import {
   DeviceApiError,
   fingerprintDeviceRequest,
@@ -27,10 +28,16 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     headers: {
       'Content-Type': 'application/json',
       ...(init?.headers ?? {}),
+      ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}),
     },
   });
 
   const payload = await response.json().catch(() => null);
+  if (response.status === 401) {
+    clearAuthToken();
+    if (!window.location.pathname.startsWith('/login')) window.location.assign('/login');
+  }
+
   if (!response.ok) {
     const error = payload?.error;
     throw new ApiRequestError(error?.message ?? `Request failed with status ${response.status}`, error?.code, response.status);
@@ -315,9 +322,14 @@ export function FingerprintEnrollmentPage() {
     setLatestRecord(null);
     setMessage('');
     setError('');
-    setEnrollmentStep('info');
     setRequiredScanCount(defaultRequiredScanCount);
-  }, [selectedMemberId, selectedFinger]);
+    // ถ้าเข้ามาจากปุ่มในหน้ารายการสมาชิก (?memberId=...) ให้เปิดโหมดสแกนทันที
+    if (requestedMemberId && selectedMemberId === requestedMemberId) {
+      setEnrollmentStep('scan');
+      return;
+    }
+    setEnrollmentStep('info');
+  }, [selectedMemberId, selectedFinger, requestedMemberId]);
 
   useEffect(() => {
     if (!error && !message) return;

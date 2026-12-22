@@ -10,6 +10,7 @@ export interface LineRegistrationInput {
   branch: string;
   packageId: string;
   slipDataUrl: string;
+  avatarDataUrl?: string;
 }
 
 export interface LineRegistrationRow {
@@ -23,6 +24,7 @@ export interface LineRegistrationRow {
   branch: string;
   package_id: number;
   slip_data_url: string;
+  avatar_data_url?: string | null;
   status: RegistrationStatus;
   rejection_reason: string | null;
   member_id: string | null;

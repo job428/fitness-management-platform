@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { DeviceApiError, fingerprintDeviceRequest, getApiBaseUrl } from './fingerprintDevice';
+import { DeviceApiError, fingerprintDeviceRequest, getApiBaseUrl, probeLocalZk9500Bridge } from './fingerprintDevice';
 
 type CheckInResponse = {
   preview?: {
@@ -92,6 +92,10 @@ export default function CustomerCheckInPage() {
   const [message, setMessage] = useState(READY_MESSAGE);
   // สมาชิกที่สแกนแล้วไม่ผ่าน (แสดงชื่อให้พนักงานรู้ว่าคนไหน)
   const [deniedMember, setDeniedMember] = useState<{ name: string; code: string } | null>(null);
+  const [fingerprintOnline, setFingerprintOnline] = useState(false);
+  const [fingerprintHasTemplates, setFingerprintHasTemplates] = useState(false);
+  const [qrOnline, setQrOnline] = useState(false);
+  const [displayAvatarUrl, setDisplayAvatarUrl] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
@@ -150,6 +154,7 @@ export default function CustomerCheckInPage() {
     setPhase('ready');
     setMessage(READY_MESSAGE);
     setDeniedMember(null);
+    setDisplayAvatarUrl('');
     scheduleScan(200);
   }, [scheduleScan]);
 
@@ -166,6 +171,7 @@ export default function CustomerCheckInPage() {
       const response = await scanFingerprint(controller.signal);
       if (!mountedRef.current) return;
       setResult(response);
+      setDisplayAvatarUrl(response.preview?.member?.avatarUrl ?? '');
       const canCheckIn = response.preview?.eligibility?.canCheckIn !== false;
       setPhase(canCheckIn ? 'success' : 'denied');
       void playKioskTone(canCheckIn ? 'success' : 'error');
@@ -176,11 +182,23 @@ export default function CustomerCheckInPage() {
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       const apiError = error as CheckInApiError;
+      if (apiError.code === 'NO_FINGERPRINT_TEMPLATES') {
+        setFingerprintHasTemplates(false);
+        if (mountedRef.current) {
+          if (resultShownRef.current) { scheduleScan(8000); return; }
+          setResult(null);
+          setPhase('ready');
+          setMessage('ยังไม่มีลายนิ้วมือในระบบ — ไปลงทะเบียนที่หน้ารายการสมาชิกก่อน');
+          scheduleScan(15000);
+        }
+        return;
+      }
       const isTransientCaptureError = [
         'FINGERPRINT_CAPTURE_FAILED',
         'FINGERPRINT_CAPTURE_TIMEOUT',
         'FINGERPRINT_DEVICE_NO_RESULT',
         'FINGERPRINT_DEVICE_START_FAILED',
+        'FINGERPRINT_DEVICE_NOT_FOUND',
       ].includes(apiError.code ?? '');
       if (isTransientCaptureError) {
         if (mountedRef.current) {
@@ -216,36 +234,86 @@ export default function CustomerCheckInPage() {
   }, [scheduleScan, startResultProgress, armResultTimer, clearResult, markResultShown]);
 
   useEffect(() => {
-    const stream = new EventSource(`${apiBaseUrl}/scanner-events/stream`);
-    stream.onmessage = (event) => {
+    let closed = false;
+    let stream: EventSource | null = null;
+    let retryTimer: number | null = null;
+
+    const loadAvatar = async (memberId?: string, currentAvatar?: string) => {
+      if (currentAvatar) {
+        setDisplayAvatarUrl(currentAvatar);
+        return;
+      }
+      if (!memberId) {
+        setDisplayAvatarUrl('');
+        return;
+      }
       try {
-        const payload = JSON.parse(event.data) as {
-          result?: string;
-          checkIn?: { record?: CheckInResponse['checkIn']; preview?: CheckInResponse['preview'] };
-          error?: { message?: string; member?: { name?: string; code?: string } };
-        };
-        if (payload.result === 'accepted' && payload.checkIn?.preview && payload.checkIn.record) {
-          setResult({ preview: payload.checkIn.preview, checkIn: payload.checkIn.record });
-          setPhase('success');
-          setMessage('เช็กอินสำเร็จ ยินดีต้อนรับค่ะ');
-          markResultShown();
-          startResultProgress();
-          void playKioskTone('success');
-          armResultTimer(6500, clearResult);
-        } else if (payload.result === 'rejected') {
-          setPhase('denied');
-          setMessage(payload.error?.message ?? 'QR ไม่ถูกต้องหรือไม่สามารถเช็กอินได้');
-          setDeniedMember(payload.error?.member?.name ? { name: payload.error.member.name, code: payload.error.member.code ?? '' } : null);
-          void playKioskTone('error');
-          markResultShown();
-          armResultTimer(4500, clearResult);
-        }
+        const response = await fetch(`${apiBaseUrl}/kiosk/members/${encodeURIComponent(memberId)}/card`, { cache: 'no-store' });
+        const payload = await response.json().catch(() => null);
+        if (response.ok) setDisplayAvatarUrl(String(payload?.data?.avatarUrl ?? ''));
+        else setDisplayAvatarUrl('');
       } catch {
-        setPhase('denied');
-        setMessage('อ่านผล QR ไม่สำเร็จ กรุณาลองใหม่');
+        setDisplayAvatarUrl('');
       }
     };
-    return () => stream.close();
+
+    const connect = () => {
+      if (closed) return;
+      stream?.close();
+      stream = new EventSource(`${apiBaseUrl}/scanner-events/stream`);
+      stream.onopen = () => setQrOnline(true);
+      stream.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data) as {
+            result?: string;
+            checkIn?: {
+              record?: CheckInResponse['checkIn'] & { memberId?: string; avatarUrl?: string };
+              preview?: CheckInResponse['preview'];
+            };
+            error?: { message?: string; member?: { name?: string; code?: string } };
+          };
+          if (payload.result === 'accepted' && payload.checkIn?.preview && payload.checkIn.record) {
+            setResult({ preview: payload.checkIn.preview, checkIn: payload.checkIn.record });
+            setPhase('success');
+            setMessage('เช็กอินสำเร็จ ยินดีต้อนรับค่ะ');
+            void loadAvatar(
+              payload.checkIn.record.memberId,
+              payload.checkIn.preview.member?.avatarUrl || payload.checkIn.record.avatarUrl || '',
+            );
+            markResultShown();
+            startResultProgress();
+            void playKioskTone('success');
+            armResultTimer(6500, clearResult);
+          } else if (payload.result === 'rejected') {
+            setPhase('denied');
+            setMessage(payload.error?.message ?? 'QR ไม่ถูกต้องหรือไม่สามารถเช็กอินได้');
+            setDeniedMember(payload.error?.member?.name ? { name: payload.error.member.name, code: payload.error.member.code ?? '' } : null);
+            setDisplayAvatarUrl('');
+            void playKioskTone('error');
+            markResultShown();
+            armResultTimer(4500, clearResult);
+          }
+        } catch {
+          setPhase('denied');
+          setMessage('อ่านผล QR ไม่สำเร็จ กรุณาลองใหม่');
+        }
+      };
+      stream.onerror = () => {
+        setQrOnline(false);
+        stream?.close();
+        stream = null;
+        if (closed) return;
+        if (retryTimer != null) window.clearTimeout(retryTimer);
+        retryTimer = window.setTimeout(connect, 1500);
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (retryTimer != null) window.clearTimeout(retryTimer);
+      stream?.close();
+    };
   }, [armResultTimer, clearResult, markResultShown, startResultProgress]);
 
   useEffect(() => {
@@ -329,6 +397,31 @@ export default function CustomerCheckInPage() {
   const isSuccess = phase === 'success';
   const isDenied = phase === 'denied';
 
+
+  useEffect(() => {
+    let alive = true;
+    const probe = async () => {
+      const ok = await probeLocalZk9500Bridge(true);
+      let hasTemplates = false;
+      try {
+        const response = await fetch(`${apiBaseUrl}/fingerprints/device/identify-templates`, { cache: 'no-store' });
+        const payload = await response.json().catch(() => null);
+        hasTemplates = response.ok && Array.isArray(payload?.data) && payload.data.length > 0;
+      } catch {
+        hasTemplates = false;
+      }
+      if (!alive) return;
+      setFingerprintOnline(ok);
+      setFingerprintHasTemplates(hasTemplates);
+    };
+    void probe();
+    const timer = window.setInterval(() => void probe(), 5000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   return (
     <main className={`customer-kiosk ${isSuccess ? 'is-success' : ''} ${isDenied ? 'is-denied' : ''}`}>
       <div className="customer-kiosk__glow customer-kiosk__glow--one" />
@@ -364,7 +457,7 @@ export default function CustomerCheckInPage() {
         {member ? (
           <>
             <div className="customer-kiosk__result">
-            <div><span>สมาชิก</span><div className="customer-kiosk__member"><div className="customer-kiosk__member-photo">{member.avatarUrl ? <img src={member.avatarUrl} alt={member.fullName ?? 'สมาชิก'} /> : <span>👤</span>}</div><strong>{member.fullName ?? 'สมาชิก'}</strong></div><small>{member.memberCode ?? ''}</small></div>
+            <div><span>สมาชิก</span><div className="customer-kiosk__member"><div className="customer-kiosk__member-photo">{(displayAvatarUrl || member.avatarUrl) ? <img src={displayAvatarUrl || member.avatarUrl} alt={member.fullName ?? 'สมาชิก'} /> : <span>👤</span>}</div><strong>{member.fullName ?? 'สมาชิก'}</strong></div><small>{member.memberCode ?? ''}</small></div>
             <div><span>แพ็กเกจ</span><strong>{membership?.package?.packageName ?? 'สมาชิกฟิตเนส'}</strong><small>เข้าใช้ได้ไม่จำกัด</small></div>
             <div><span>เวลา</span><strong>{formatTime(result?.checkIn?.checkedInAt)}</strong><small>{result?.matchScore == null ? 'ยืนยันด้วยลายนิ้วมือ' : `Match ${result.matchScore}`}</small></div>
           </div>
@@ -375,7 +468,17 @@ export default function CustomerCheckInPage() {
           </>
           ) : <p className="customer-kiosk__hint">พร้อมรับ QR หรือวางนิ้วบนเครื่องอ่าน<br />ระบบจะเช็กอินอัตโนมัติ ไม่ต้องกดปุ่ม</p>}
       </section>
-      <footer className="customer-kiosk__footer"><span className="customer-kiosk__status-dot" /> เครื่องอ่านพร้อมใช้งาน <span>•</span> {new Date().getFullYear()} Fitness Club</footer>
+      <footer className="customer-kiosk__footer">
+        <div className="customer-kiosk__status-list">
+          <span className={`customer-kiosk__status-item ${fingerprintOnline ? 'is-online' : 'is-offline'}`}>
+            <span className="customer-kiosk__status-dot" /> เครื่องอ่านลายนิ้วมือ {fingerprintOnline ? (fingerprintHasTemplates ? 'พร้อม' : 'พร้อม (ยังไม่มีลายนิ้วในระบบ)') : 'ไม่พร้อม'}
+          </span>
+          <span className={`customer-kiosk__status-item ${qrOnline ? 'is-online' : 'is-offline'}`}>
+            <span className="customer-kiosk__status-dot" /> เครื่องอ่าน QR Code {qrOnline ? 'พร้อม' : 'ไม่พร้อม'}
+          </span>
+        </div>
+        <span>{new Date().getFullYear()} Fitness Club</span>
+      </footer>
     </main>
   );
 }

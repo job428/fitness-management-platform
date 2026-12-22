@@ -13,6 +13,10 @@ import LineCheckInPage from './LineCheckInPage';
 import LinePaymentReviewPage from './LinePaymentReviewPage';
 import SettingsPage from './SettingsPage';
 import ReportsPage from './ReportsPage';
+import LoginPage from './LoginPage';
+import AdminsPage from './AdminsPage';
+import { AuthProvider, useAuth } from './auth';
+import { clearAuthToken, getAuthToken } from './api';
 import { playNotificationChime, unlockNotificationSound } from './notification-sound';
 import { fingerprintDeviceRequest } from './fingerprintDevice';
 
@@ -146,17 +150,26 @@ class ApiRequestError extends Error {
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1').replace(/\/$/, '');
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((init?.headers as Record<string, string> | undefined) ?? {}),
+  };
+  const token = getAuthToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
-
-    headers: {
-      'Content-Type': 'application/json',
-
-      ...(init?.headers ?? {}),
-    },
+    headers,
   });
 
   const payload = await response.json().catch(() => null);
+
+  if (response.status === 401) {
+    clearAuthToken();
+    if (!window.location.pathname.startsWith('/login')) {
+      window.location.assign('/login');
+    }
+  }
 
   if (!response.ok) {
     const error = payload?.error;
@@ -351,15 +364,12 @@ const menuItems = [
   { to: '/assign-membership', label: 'มอบแพ็กเกจ' },
 
   { to: '/checkin', label: 'เช็กอิน' },
-  { to: '/checkin/kiosk', label: 'คีออสก์เช็กอิน' },
-  { to: '/zkt-test', label: 'ZKT Test' },
-  { to: '/fingerprints/enrollment', label: 'ลงทะเบียนลายนิ้วมือ' },
   { to: '/member-qr', label: 'QR เข้าใช้ฟิตเนส' },
-  { to: '/line-payments', label: 'อนุมัติสมาชิก LINE' },
 
   { to: '/reports', label: 'รายงาน' },
 
   { to: '/settings', label: 'ตั้งค่า' },
+  { to: '/admins', label: 'แอดมิน' },
 ] as const;
 
 const statusOptions: Array<'All' | MemberStatus> = ['All', 'Active', 'Paused', 'Expired'];
@@ -904,11 +914,61 @@ function validateMemberForm(values: MemberFormValues) {
 
 function AppLayout({ children }: { children: ReactNode }) {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { admin, logout } = useAuth();
   const [navOpen, setNavOpen] = useState(false);
+  const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
 
   useEffect(() => {
     setNavOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const refreshPendingCount = () => {
+      void fetch(`${apiBaseUrl}/line-registration?status=Pending`, {
+        cache: 'no-store',
+        headers: { ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}) },
+      })
+        .then((response) => response.json())
+        .then((payload) => {
+          if (!cancelled) setPendingApprovalCount(Array.isArray(payload.data) ? payload.data.length : 0);
+        })
+        .catch(() => {
+          if (!cancelled) setPendingApprovalCount(0);
+        });
+    };
+
+    refreshPendingCount();
+
+    const token = getAuthToken();
+    let source: EventSource | null = null;
+    try {
+      source = new EventSource(
+        `${apiBaseUrl}/line-registration/stream${token ? `?access_token=${encodeURIComponent(token)}` : ''}`,
+      );
+      source.addEventListener('registration', () => refreshPendingCount());
+      source.addEventListener('approved', () => refreshPendingCount());
+      source.addEventListener('rejected', () => refreshPendingCount());
+      source.addEventListener('removed', () => refreshPendingCount());
+    } catch {
+      source = null;
+    }
+
+    const timer = window.setInterval(refreshPendingCount, 30000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      source?.close();
+    };
+  }, [location.pathname, admin?.id]);
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
+  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -964,7 +1024,14 @@ function AppLayout({ children }: { children: ReactNode }) {
                     ].join(' ')
                   }
                 >
-                  <span>{item.label}</span>
+                  <span className="flex items-center gap-2">
+                    <span>{item.label}</span>
+                    {item.to === '/members' && pendingApprovalCount > 0 ? (
+                      <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
+                        {pendingApprovalCount > 99 ? '99+' : pendingApprovalCount}
+                      </span>
+                    ) : null}
+                  </span>
 
                   <span className="text-xs text-slate-500">›</span>
                 </NavLink>
@@ -1033,21 +1100,25 @@ function AppLayout({ children }: { children: ReactNode }) {
               </div>
 
               <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-                <button className="whitespace-nowrap rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-200 transition hover:bg-white/10 sm:px-4 sm:text-sm">
-                  ตัวกรอง
-                </button>
-
                 <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-3 py-2">
                   <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-400/15 text-cyan-200">
-                    M
+                    {(admin?.displayName || admin?.username || 'A').slice(0, 1).toUpperCase()}
                   </div>
 
                   <div className="hidden sm:block">
-                    <p className="text-sm font-medium text-white">Moi</p>
+                    <p className="text-sm font-medium text-white">{admin?.displayName || admin?.username || 'Admin'}</p>
 
-                    <p className="text-xs text-slate-400">Admin</p>
+                    <p className="text-xs text-slate-400">{admin?.role || 'admin'}</p>
                   </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="rounded-2xl border border-rose-400/30 bg-rose-400/10 px-3 py-2 text-xs text-rose-200 transition hover:bg-rose-400/20 sm:px-4 sm:text-sm"
+                >
+                  ออกจากระบบ
+                </button>
               </div>
             </div>
           </header>
@@ -1087,17 +1158,7 @@ function PageShell({
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">{description}</p>
         </div>
 
-        {actions ?? (
-          <div className="flex gap-3">
-            <button className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-slate-200 transition hover:bg-white/10">
-              Export
-            </button>
-
-            <button className="rounded-2xl bg-cyan-400 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-cyan-300">
-              เพิ่มรายการ
-            </button>
-          </div>
-        )}
+        {actions ?? null}
       </div>
 
       {children}
@@ -1516,7 +1577,7 @@ function MemberAvatar({ src, name }: { src: string; name: string }) {
   return <span className="text-sm font-semibold text-cyan-200">{initials || 'M'}</span>;
 }
 
-async function compressImageToDataUrl(file: File): Promise<string> {
+async function compressImageToDataUrl(file: File, maxEdge = 720, maxBytes = 350_000): Promise<string> {
   const sourceUrl = URL.createObjectURL(file);
   try {
     const image = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -1525,12 +1586,24 @@ async function compressImageToDataUrl(file: File): Promise<string> {
       element.onerror = () => reject(new Error('อ่านไฟล์รูปไม่สำเร็จ'));
       element.src = sourceUrl;
     });
-    const scale = Math.min(1, 640 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.82);
+
+    let edge = maxEdge;
+    let quality = 0.78;
+    let best = '';
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const scale = Math.min(1, edge / Math.max(image.naturalWidth, image.naturalHeight, 1));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      best = dataUrl;
+      if (dataUrl.length <= maxBytes) return dataUrl;
+      if (quality > 0.45) quality = Math.max(0.45, quality - 0.08);
+      else edge = Math.max(360, Math.round(edge * 0.82));
+    }
+    if (!best) throw new Error('ย่อรูปไม่สำเร็จ');
+    return best;
   } finally {
     URL.revokeObjectURL(sourceUrl);
   }
@@ -2374,7 +2447,10 @@ function MembersPage() {
   useEffect(() => {
     setCurrentPage(1);
 
-    void fetch(`${apiBaseUrl}/line-registration?status=Pending`)
+    void fetch(`${apiBaseUrl}/line-registration?status=Pending`, {
+      cache: 'no-store',
+      headers: { ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}) },
+    })
       .then((response) => response.json())
       .then((payload) => setPendingRegistrations(payload.data ?? []))
       .catch(() => setPendingRegistrations([]));
@@ -2459,7 +2535,10 @@ function MembersPage() {
   // แจ้งเตือนเรียลไทม์: ลูกค้าสมัครผ่าน LINE แล้วเด้ง toast + เสียงเตือน + รีเฟรชรายการทันที
   useEffect(() => {
     const refreshPending = () => {
-      void fetch(`${apiBaseUrl}/line-registration?status=Pending`)
+      void fetch(`${apiBaseUrl}/line-registration?status=Pending`, {
+        cache: 'no-store',
+        headers: { ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}) },
+      })
         .then((response) => response.json())
         .then((payload) => setPendingRegistrations(payload.data ?? []))
         .catch(() => undefined);
@@ -2481,7 +2560,10 @@ function MembersPage() {
 
     let source: EventSource | null = null;
     try {
-      source = new EventSource(`${apiBaseUrl}/line-registration/stream`);
+      const token = getAuthToken();
+      source = new EventSource(
+        `${apiBaseUrl}/line-registration/stream${token ? `?access_token=${encodeURIComponent(token)}` : ''}`,
+      );
     } catch {
       return undefined;
     }
@@ -2644,19 +2726,8 @@ function MembersPage() {
         </div>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-[1.4fr_0.8fr_0.8fr_0.8fr_0.8fr]">
-        <article className="rounded-3xl border border-cyan-400/30 bg-cyan-400/5 p-5">
-          <p className="text-sm text-cyan-200">รออนุมัติจาก LINE</p>
-          <p className="mt-2 text-3xl font-semibold text-white">{pendingRegistrations.length}</p>
-          <p className="mt-2 text-sm text-slate-300">สมาชิกที่ส่งข้อมูลและสลิปเข้ามา</p>
-          <button
-            disabled={pendingRegistrations.length === 0}
-            onClick={() => setSelectedPending(pendingRegistrations[0] ?? null)}
-            className="mt-4 rounded-xl bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            ดูสลิป
-          </button>
-        </article>
+      <div className="grid gap-4 xl:grid-cols-4">
+        
 
         <article className="rounded-3xl border border-white/10 bg-white/5 p-5">
           <p className="text-sm text-slate-400">สมาชิกทั้งหมด</p>
@@ -2690,7 +2761,48 @@ function MembersPage() {
         </article>
       </div>
 
-      <article className="overflow-hidden rounded-[1.75rem] border border-white/10 bg-slate-950/70 shadow-2xl shadow-black/10">
+      {pendingRegistrations.length > 0 ? (
+        <article className="overflow-hidden rounded-[1.75rem] border border-cyan-400/20 bg-slate-950/70 shadow-2xl shadow-black/10">
+          <div className="border-b border-white/10 p-5">
+            <h3 className="text-xl font-semibold text-white">รายการสมาชิกที่ยังไม่ได้อนุมัติ</h3>
+            <p className="mt-1 text-sm text-slate-400">
+              สมาชิกที่สมัครผ่าน LINE LIFF และรอตรวจสอบสลิป
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-left">
+              <thead className="bg-white/5 text-xs uppercase tracking-wider text-slate-400">
+                <tr>
+                  <th className="px-5 py-4">ชื่อสมาชิก</th>
+                  <th className="px-5 py-4">เบอร์โทร</th>
+                  <th className="px-5 py-4">แพ็กเกจ</th>
+                  <th className="px-5 py-4">ราคา</th>
+                  <th className="px-5 py-4 text-right">การทำงาน</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/10">
+                {pendingRegistrations.map((item) => (
+                  <tr key={item.id} className="text-sm text-slate-300">
+                    <td className="px-5 py-4 font-medium text-white">
+                      {item.firstName} {item.lastName}
+                    </td>
+                    <td className="px-5 py-4">{item.phone}</td>
+                    <td className="px-5 py-4">{item.packageName}</td>
+                    <td className="px-5 py-4">{item.packagePrice.toLocaleString()} บาท</td>
+                    <td className="px-5 py-4 text-right">
+                      <ActionButton variant="ghost" onClick={() => setSelectedPending(item)}>
+                        ดูสลิป
+                      </ActionButton>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </article>
+      ) : null}
+
+<article className="overflow-hidden rounded-[1.75rem] border border-white/10 bg-slate-950/70 shadow-2xl shadow-black/10">
         <div className="grid gap-4 border-b border-white/10 p-5 lg:grid-cols-[1fr_220px]">
           <label className="space-y-2">
             <span className="text-sm text-slate-400">ค้นหาสมาชิก</span>
@@ -2822,13 +2934,24 @@ function MembersPage() {
                     <td className="px-5 py-4 text-sm text-slate-300">{member.lastCheckIn}</td>
 
                     <td className="px-5 py-4 text-right">
-                      <div className="flex justify-end gap-2">
+                      <div className="flex flex-wrap justify-end gap-2">
                         <ActionButton variant="ghost" onClick={() => openDetail(member)}>
                           ดูรายละเอียด
                         </ActionButton>
 
                         <ActionButton variant="ghost" onClick={() => openEdit(member)}>
                           แก้ไข
+                        </ActionButton>
+
+                        <ActionButton
+                          variant="primary"
+                          onClick={() =>
+                            navigate(
+                              `/fingerprints/enrollment?memberId=${encodeURIComponent(String(member.id))}`,
+                            )
+                          }
+                        >
+                          ลงทะเบียนลายนิ้วมือ
                         </ActionButton>
 
                         <ActionButton variant="danger" onClick={() => deleteMember(member)}>
@@ -2851,47 +2974,6 @@ function MembersPage() {
           />
         ) : null}
       </article>
-
-      {pendingRegistrations.length > 0 ? (
-        <article className="mt-5 overflow-hidden rounded-[1.75rem] border border-cyan-400/20 bg-slate-950/70 shadow-2xl shadow-black/10">
-          <div className="border-b border-white/10 p-5">
-            <h3 className="text-xl font-semibold text-white">รายการสมาชิกที่ยังไม่ได้อนุมัติ</h3>
-            <p className="mt-1 text-sm text-slate-400">
-              สมาชิกที่สมัครผ่าน LINE LIFF และรอตรวจสอบสลิป
-            </p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-left">
-              <thead className="bg-white/5 text-xs uppercase tracking-wider text-slate-400">
-                <tr>
-                  <th className="px-5 py-4">ชื่อสมาชิก</th>
-                  <th className="px-5 py-4">เบอร์โทร</th>
-                  <th className="px-5 py-4">แพ็กเกจ</th>
-                  <th className="px-5 py-4">ราคา</th>
-                  <th className="px-5 py-4 text-right">การทำงาน</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10">
-                {pendingRegistrations.map((item) => (
-                  <tr key={item.id} className="text-sm text-slate-300">
-                    <td className="px-5 py-4 font-medium text-white">
-                      {item.firstName} {item.lastName}
-                    </td>
-                    <td className="px-5 py-4">{item.phone}</td>
-                    <td className="px-5 py-4">{item.packageName}</td>
-                    <td className="px-5 py-4">{item.packagePrice.toLocaleString()} บาท</td>
-                    <td className="px-5 py-4 text-right">
-                      <ActionButton variant="ghost" onClick={() => setSelectedPending(item)}>
-                        ดูสลิป
-                      </ActionButton>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </article>
-      ) : null}
 
       {selectedPending ? (
         <Modal
@@ -2934,6 +3016,7 @@ function MembersPage() {
                   try {
                     const response = await fetch(`${apiBaseUrl}/line-registration/${target.id}`, {
                       method: 'DELETE',
+                      headers: { ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}) },
                     });
                     const payload = await response.json().catch(() => ({}));
                     if (!response.ok)
@@ -2967,7 +3050,10 @@ function MembersPage() {
                   try {
                     const response = await fetch(
                       `${apiBaseUrl}/line-registration/${selectedPending.id}/approve`,
-                      { method: 'POST' },
+                      {
+                        method: 'POST',
+                        headers: { ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}) },
+                      },
                     );
                     const payload = await response.json().catch(() => ({}));
                     if (!response.ok)
@@ -3061,13 +3147,25 @@ function MembersPage() {
             />
           </div>
 
-          <div className="mt-6 flex justify-end gap-3">
+          <div className="mt-6 flex flex-wrap justify-end gap-3">
             <ActionButton variant="ghost" onClick={closeDialog}>
               ปิด
             </ActionButton>
 
             <ActionButton variant="primary" onClick={() => openEdit(selectedMember)}>
               แก้ไข
+            </ActionButton>
+
+            <ActionButton
+              variant="primary"
+              onClick={() => {
+                closeDialog();
+                navigate(
+                  `/fingerprints/enrollment?memberId=${encodeURIComponent(String(selectedMember.id))}`,
+                );
+              }}
+            >
+              ลงทะเบียนลายนิ้วมือ
             </ActionButton>
 
             <ActionButton variant="danger" onClick={() => deleteMember(selectedMember)}>
@@ -3103,7 +3201,26 @@ function MembersPage() {
   );
 }
 
-export default function App() {
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { admin, loading } = useAuth();
+  const location = useLocation();
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-300">
+        กำลังตรวจสอบสิทธิ์เข้าใช้งาน...
+      </div>
+    );
+  }
+
+  if (!admin) {
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
+
+  return <>{children}</>;
+}
+
+function AppRoutes() {
   const location = useLocation();
   if (location.pathname.startsWith('/liff/')) {
     return (
@@ -3116,31 +3233,42 @@ export default function App() {
   }
 
   return (
-    <AppLayout>
-      <Routes>
-        <Route path="/" element={<DashboardPage />} />
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route
+        path="/*"
+        element={
+          <RequireAuth>
+            <AppLayout>
+              <Routes>
+                <Route path="/" element={<DashboardPage />} />
+                <Route path="/members" element={<MembersPage />} />
+                <Route path="/packages" element={<PackagesPage />} />
+                <Route path="/assign-membership" element={<MembershipAssignmentPage />} />
+                <Route path="/checkin" element={<CheckInPage />} />
+                <Route path="/checkin/manual" element={<CheckInPage />} />
+                <Route path="/checkin/kiosk" element={<CheckInKioskPage />} />
+                <Route path="/zkt-test" element={<ZktSimplePage />} />
+                <Route path="/fingerprints/enrollment" element={<FingerprintEnrollmentPage />} />
+                <Route path="/member-qr" element={<MemberQrPage />} />
+                <Route path="/line-payments" element={<LinePaymentReviewPage />} />
+                <Route path="/reports" element={<ReportsPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/admins" element={<AdminsPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </AppLayout>
+          </RequireAuth>
+        }
+      />
+    </Routes>
+  );
+}
 
-        <Route path="/members" element={<MembersPage />} />
-
-        <Route path="/packages" element={<PackagesPage />} />
-        <Route path="/assign-membership" element={<MembershipAssignmentPage />} />
-
-        <Route path="/checkin" element={<CheckInPage />} />
-        <Route path="/checkin/manual" element={<CheckInPage />} />
-        <Route path="/checkin/kiosk" element={<CheckInKioskPage />} />
-        <Route path="/zkt-test" element={<ZktSimplePage />} />
-        <Route path="/fingerprints/enrollment" element={<FingerprintEnrollmentPage />} />
-        <Route path="/member-qr" element={<MemberQrPage />} />
-        <Route path="/liff/register" element={<LineRegisterPage />} />
-        <Route path="/liff/checkin" element={<LineCheckInPage />} />
-        <Route path="/line-payments" element={<LinePaymentReviewPage />} />
-
-        <Route path="/reports" element={<ReportsPage />} />
-
-        <Route path="/settings" element={<SettingsPage />} />
-
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </AppLayout>
+export default function App() {
+  return (
+    <AuthProvider>
+      <AppRoutes />
+    </AuthProvider>
   );
 }
