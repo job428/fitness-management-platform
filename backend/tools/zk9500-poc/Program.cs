@@ -142,7 +142,12 @@ internal sealed class PocHostForm : Form
             {
                 _sensor.BeginCapture();
             }
-            TurnOnGreenLight();
+            // Avoid idle green flash: /customer-checkin restarts capture every few seconds.
+            // Green only on finger/success unless ZK9500_IDLE_GREEN=1.
+            if (Environment.GetEnvironmentVariable("ZK9500_IDLE_GREEN") == "1")
+            {
+                TurnOnGreenLight();
+            }
             WriteLine($"INFO|step=3|action={(_enrollMode ? "enroll" : "capture")}|count={enrollCount}|state=waiting-for-finger");
             WriteLine($"PROMPT|Place one finger on the ZK9500 {_enrollMode switch { true => "for enrollment", false => "now" }}");
             // Do NOT ready-beep here: /customer-checkin loops scan every few seconds.
@@ -304,6 +309,8 @@ internal sealed class PocHostForm : Form
         }
 
         _fingerDetectBeeped = true;
+        // Brief green + buzzer as soon as finger hits the sensor.
+        TurnOnGreenLight();
         BeepDevice(pulseMs: 40);
         try
         {
@@ -319,6 +326,7 @@ internal sealed class PocHostForm : Form
 
     private void BeepSuccess()
     {
+        TurnOnGreenLight();
         BeepDevice(pulseMs: 60);
         try
         {
