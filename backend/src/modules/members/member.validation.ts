@@ -2,7 +2,7 @@ import type { CreateMemberInput, MemberGender, MemberListQuery, MemberStatus, Me
 
 const memberStatuses = new Set<MemberStatus>(['Active', 'Paused', 'Expired', 'Deleted']);
 const memberGenders = new Set<MemberGender>(['Male', 'Female', 'Other']);
-const membershipTypes = new Set<MembershipType>(['Starter 3M', 'Silver 6M', 'Gold 12M', 'Platinum 12M']);
+// membership is free-text package name synced from membership_packages
 const memberSortByValues = new Set<MemberSortBy>(['createdAt', 'fullName', 'memberCode']);
 const sortOrderValues = new Set<SortOrder>(['asc', 'desc']);
 
@@ -119,12 +119,7 @@ export function parseMemberListQuery(raw: Record<string, unknown>): ParsedMember
   ) ?? 'desc';
 
   const status = parseEnumValue(typeof raw.status === 'string' ? raw.status : undefined, memberStatuses, 'status', errors);
-  const membership = parseEnumValue(
-    typeof raw.membership === 'string' ? raw.membership : undefined,
-    membershipTypes,
-    'membership',
-    errors,
-  );
+  const membership = parseText(raw.membership) as MembershipType | undefined;
   const gender = parseEnumValue(typeof raw.gender === 'string' ? raw.gender : undefined, memberGenders, 'gender', errors);
 
   const q = parseText(raw.q);
@@ -177,12 +172,7 @@ export function parseMemberCreateBody(raw: Record<string, unknown>): ParsedMembe
   const gender = parseEnumValue(typeof raw.gender === 'string' ? raw.gender : undefined, memberGenders, 'gender', errors);
   const birthDate = parseDateOnly(typeof raw.birthDate === 'string' ? raw.birthDate : undefined, 'birthDate', errors);
   const branch = parseText(raw.branch);
-  const membership = parseEnumValue(
-    typeof raw.membership === 'string' ? raw.membership : undefined,
-    membershipTypes,
-    'membership',
-    errors,
-  );
+  const membership = parseText(raw.membership);
   const startDate = parseDateOnly(typeof raw.startDate === 'string' ? raw.startDate : undefined, 'startDate', errors);
   const notes = typeof raw.notes === 'string' ? raw.notes.trim() : undefined;
   const avatarUrl = typeof raw.avatarUrl === 'string' ? raw.avatarUrl.trim() : undefined;
@@ -193,8 +183,8 @@ export function parseMemberCreateBody(raw: Record<string, unknown>): ParsedMembe
     errors.push({ field: 'phone', reason: 'must be a valid Thai mobile phone number' });
   }
   if (!gender) errors.push({ field: 'gender', reason: `must be one of: ${Array.from(memberGenders).join(', ')}` });
-  if (!branch) errors.push({ field: 'branch', reason: 'is required' });
-  if (!membership) errors.push({ field: 'membership', reason: `must be one of: ${Array.from(membershipTypes).join(', ')}` });
+  // branch optional for now (UI hidden); default empty string
+  if (!membership) errors.push({ field: 'membership', reason: 'is required' });
   if (!startDate) errors.push({ field: 'startDate', reason: 'is required' });
 
   if (errors.length > 0) {
@@ -204,10 +194,10 @@ export function parseMemberCreateBody(raw: Record<string, unknown>): ParsedMembe
   const value: CreateMemberInput = {
     firstName: firstName!,
     lastName: lastName!,
-    phone: phone!,
+    phone: phone ?? '',
     gender: gender!,
-    birthDate: birthDate!,
-    branch: branch!,
+    birthDate: birthDate ?? '',
+    branch: branch || '-',
     membership: membership!,
     startDate: startDate!,
   };

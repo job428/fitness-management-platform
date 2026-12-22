@@ -211,6 +211,20 @@ export class CheckInRepository {
     };
   }
 
+  async hasCheckInOnBangkokDay(memberId: string, bangkokDay: string): Promise<boolean> {
+    // checked_in_at ถูกบันทึกเป็นเวลาไทยอยู่แล้ว จึงเทียบ DATE โดยตรง
+    const [rows] = await mysqlPool.query<Array<RowDataPacket & { total: number }>>(
+      `
+      SELECT COUNT(*) AS total
+      FROM check_ins
+      WHERE member_id = ?
+        AND DATE(checked_in_at) = ?
+      `,
+      [memberId, bangkokDay],
+    );
+    return Number(rows[0]?.total ?? 0) > 0;
+  }
+
   async findRecentByMemberId(memberId: string, limit = 5): Promise<CheckInHistoryItem[]> {
     const [rows] = await mysqlPool.query<CheckInRow[]>(
       `

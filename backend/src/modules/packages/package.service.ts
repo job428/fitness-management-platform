@@ -23,12 +23,19 @@ export class PackageService {
   }
 
   async createPackage(input: CreatePackageInput): Promise<CreatePackageResult> {
-    const row = await this.repository.create(input);
+    const packageCode = input.packageCode?.trim() || (await this.repository.nextPackageCode());
+    const row = await this.repository.create({ ...input, packageCode });
     return mapRowToPackageResult(row);
   }
 
   async updatePackage(id: number, input: CreatePackageInput): Promise<CreatePackageResult | null> {
-    const row = await this.repository.update(id, input);
+    const existing = await this.repository.findById(id);
+    if (!existing) return null;
+    // Keep system-generated code stable; admins don't edit it.
+    const row = await this.repository.update(id, {
+      ...input,
+      packageCode: existing.package_code,
+    });
     return row ? mapRowToPackageResult(row) : null;
   }
 

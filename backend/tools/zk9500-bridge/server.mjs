@@ -121,8 +121,19 @@ function readBody(req) {
 }
 
 let captureTail = Promise.resolve();
+let killCurrentCapture = null;
 
-function withLock(fn) {
+function preemptCurrentCapture() {
+  if (!killCurrentCapture) return false;
+  try {
+    killCurrentCapture('replaced-by-newer-capture');
+  } catch {}
+  killCurrentCapture = null;
+  return true;
+}
+
+function withLock(fn, { preempt = false } = {}) {
+  if (preempt) preemptCurrentCapture();
   const prev = captureTail;
   let release;
   captureTail = new Promise((r) => {
@@ -177,10 +188,25 @@ async function captureOnce({ timeoutMs = 95000, enrollCount = 1, templates = [] 
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (killCurrentCapture === killSelf) killCurrentCapture = null;
       fn(value);
     };
     const done = settle(resolve);
     const fail = settle(reject);
+    const killSelf = (reason = 'aborted') => {
+      try {
+        child.kill();
+      } catch {}
+      const err = new Error(
+        reason === 'replaced-by-newer-capture'
+          ? 'คำขอสแกนก่อนหน้าถูกยกเลิกเพื่อเริ่มงานใหม่'
+          : 'ยกเลิกการสแกนลายนิ้วมือ',
+      );
+      err.code = 'FINGERPRINT_CAPTURE_ABORTED';
+      err.statusCode = 499;
+      fail(err);
+    };
+    killCurrentCapture = killSelf;
 
     const timer = setTimeout(() => {
       try {
@@ -282,7 +308,8 @@ async function handleCapture(req, res, origin, body) {
     const timeoutMs = Number(body.timeoutMs) > 0 ? Number(body.timeoutMs) : 95000;
     const enrollCount = Number(body.enrollCount) >= 1 && Number(body.enrollCount) <= 10 ? Number(body.enrollCount) : 1;
     const templates = Array.isArray(body.templates) ? body.templates : [];
-    const data = await withLock(() => captureOnce({ timeoutMs, enrollCount, templates }));
+    // Enrollment should preempt a waiting kiosk identify-scan that holds the device.
+    const data = await withLock(() => captureOnce({ timeoutMs, enrollCount, templates }), { preempt: true });
     sendJson(res, 200, { data }, origin, req);
   } catch (error) {
     setProgress({ active: false, status: 'error' });

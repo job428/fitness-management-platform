@@ -40,7 +40,7 @@ export interface PackageListResult {
 }
 
 export interface CreatePackageInput {
-  packageCode: string;
+  packageCode?: string;
   packageName: string;
   price: number;
   durationDays: number;

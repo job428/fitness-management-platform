@@ -160,6 +160,7 @@ Badge ตัวเลขแดงจำนวนรออนุมัติ โ�
 - `POST /fingerprints/scan` `POST /fingerprints/device/*` `GET/POST/DELETE /fingerprints/enrollments*`
 - `POST /members/:memberId/qr-code` `POST /qr-codes/redeem` (QR **ใช้ซ้ำได้** จนกว่าหมดอายุ 3 ชม.; สแกนซ้ำใน 5 นาทีไม่สร้างเช็กอินซ้ำ)
 - `GET /scanner-events/stream` `POST /scanner-events` (SSE ต้อง payload เล็ก; ตัด avatar ออกตอน publish แล้ว เพราะเคยทำให้ `/checkin` ได้ 502)
+- `POST /scanner-events/fingerprint` (public) ให้หน้า customer-checkin แจ้งผลสแกนนิ้วไปจอแอดมิน `/checkin` ด้วย เพราะ local Windows bridge ไม่ผ่าน Linux publish
 - `GET /kiosk/members/:id/card` (public) สำหรับดึงรูป/ชื่อมาโชว์บนจอเช็กอินหลังสแกน
 - หน้า `/customer-checkin` แสดงสถานะแยก: เครื่องอ่านลายนิ้วมือ + เครื่องอ่าน QR Code
 
@@ -268,3 +269,13 @@ Admin
 - อัปเดต `SYSTEM_ARCHITECTURE.md` ให้ตรงของจริง
 - Dashboard ให้ดึงสถิติจริงทั้งหมด
 - บังคับเปลี่ยนรหัส bootstrap ตอน login แรก
+
+## Packages duration UX (2026-12-22)
+- Create/edit: choose รายวัน / รายเดือน / รายปี first.
+- Daily: enter duration days.
+- Monthly/Yearly: pick start (default today) + end date; backend still stores durationDays.
+- Package codes remain system-generated and hidden from admin UI.
+
+## Member form + visit-days (2026-12-22)
+- Package sessionLimit = จำนวนวันใช้งาน (not visit count). Same Bangkok day check-in does not decrement twice.
+- Add-member form: hide memberCode + branch; package dropdown loads Active packages from API and assigns membership on create.

@@ -42,12 +42,12 @@ export class FingerprintService {
   async scanAndCheckIn(input: FingerprintScanInput): Promise<{ scan: FingerprintScanResult; checkIn: Awaited<ReturnType<CheckInService['checkIn']>> }> {
     const identity = await this.identityProvider.resolveIdentity(input);
     if (!identity) {
-      throw new FingerprintError(404, 'FINGERPRINT_NOT_RECOGNIZED', 'Fingerprint identity not recognized');
+      throw new FingerprintError(404, 'FINGERPRINT_NOT_RECOGNIZED', 'ไม่พบลายนิ้วมือที่ตรงกันในระบบ');
     }
 
     const member = await this.memberService.getMemberById(identity.memberId);
     if (!member) {
-      throw new FingerprintError(404, 'MEMBER_NOT_FOUND', 'Member not found');
+      throw new FingerprintError(404, 'MEMBER_NOT_FOUND', 'ไม่พบสมาชิกในระบบ');
     }
 
     const checkIn = await this.checkInService.checkIn({ memberId: identity.memberId, ...(input.remark ? { remark: input.remark } : {}) });
@@ -68,7 +68,7 @@ export class FingerprintService {
 
   async checkInRecognizedMember(memberId: string, provider: string, score: number | null): Promise<{ scan: FingerprintScanResult; checkIn: Awaited<ReturnType<CheckInService['checkIn']>> }> {
     const member = await this.memberService.getMemberById(memberId);
-    if (!member) throw new FingerprintError(404, 'MEMBER_NOT_FOUND', 'Member not found');
+    if (!member) throw new FingerprintError(404, 'MEMBER_NOT_FOUND', 'ไม่พบสมาชิกในระบบ');
     const checkIn = await this.checkInService.checkIn({ memberId });
     return {
       scan: { identity: { provider, memberId, scanCode: `ZK9500-${score ?? 0}`, scannedAt: new Date().toISOString() }, memberId, provider },
@@ -88,14 +88,11 @@ export class FingerprintService {
   async enrollMember(input: FingerprintEnrollmentInput): Promise<FingerprintEnrollmentRecord> {
     const member = await this.memberService.getMemberById(input.memberId);
     if (!member) {
-      throw new FingerprintError(404, 'MEMBER_NOT_FOUND', 'Member not found');
+      throw new FingerprintError(404, 'MEMBER_NOT_FOUND', 'ไม่พบสมาชิกในระบบ');
     }
 
     const normalizedFingerName = input.fingerName.trim();
     const existingFinger = await this.fingerprintRepository.findByMemberAndFinger(input.memberId, normalizedFingerName);
-    if (existingFinger) {
-      throw new FingerprintError(409, 'FINGERPRINT_ALREADY_ENROLLED', 'This finger already has a registered fingerprint');
-    }
 
     const capture = input.capture;
     if (capture.identifiedMemberId && capture.identifiedMemberId !== input.memberId) {
@@ -106,21 +103,26 @@ export class FingerprintService {
     const qualityScore = Math.max(0, Math.min(100, Math.round(capture.quality ?? 0)));
 
     if (qualityScore < 70) {
-      throw new FingerprintError(422, 'FINGERPRINT_QUALITY_TOO_LOW', 'Fingerprint quality is too low. Please place the finger again.', [
-        { field: 'capture.quality', reason: 'must be at least 70' },
+      throw new FingerprintError(422, 'FINGERPRINT_QUALITY_TOO_LOW', 'คุณภาพลายนิ้วมือต่ำเกินไป กรุณาวางนิ้วใหม่', [
+        { field: 'capture.quality', reason: 'ต้องมีคุณภาพอย่างน้อย 70' },
       ]);
+    }
+
+    // ถ้าลงทะเบียนนิ้วเดิมซ้ำ (เช่น กดเริ่มใหม่) ให้แทนที่ของเดิมแทนการขึ้น error
+    if (existingFinger) {
+      await this.fingerprintRepository.deleteById(existingFinger.id);
     }
 
     const duplicateTemplate = await this.fingerprintRepository.findByTemplateHash(input.memberId, captureHash);
     if (duplicateTemplate) {
-      throw new FingerprintError(409, 'FINGERPRINT_DUPLICATE', 'This fingerprint template was already enrolled for this member');
+      throw new FingerprintError(409, 'FINGERPRINT_DUPLICATE', 'ลายนิ้วมือนี้ถูกลงทะเบียนให้สมาชิกคนนี้แล้ว');
     }
 
     const duplicateAcrossMembers = capture.templateData
       ? await this.fingerprintRepository.findByTemplateData(capture.templateData)
       : null;
     if (duplicateAcrossMembers && duplicateAcrossMembers.memberId !== input.memberId) {
-      throw new FingerprintError(409, 'FINGERPRINT_ALREADY_REGISTERED', 'This fingerprint is already registered to another member');
+      throw new FingerprintError(409, 'FINGERPRINT_ALREADY_REGISTERED', 'ลายนิ้วมือนี้ลงทะเบียนกับสมาชิกคนอื่นแล้ว');
     }
 
     return this.fingerprintRepository.create({
@@ -140,12 +142,12 @@ export class FingerprintService {
   async removeEnrollment(id: number): Promise<FingerprintEnrollmentRecord> {
     const existing = await this.fingerprintRepository.findById(id);
     if (!existing) {
-      throw new FingerprintError(404, 'FINGERPRINT_ENROLLMENT_NOT_FOUND', 'Fingerprint enrollment not found');
+      throw new FingerprintError(404, 'FINGERPRINT_ENROLLMENT_NOT_FOUND', 'ไม่พบข้อมูลลายนิ้วมือที่ต้องการลบ');
     }
 
     const deleted = await this.fingerprintRepository.deleteById(id);
     if (!deleted) {
-      throw new FingerprintError(404, 'FINGERPRINT_ENROLLMENT_NOT_FOUND', 'Fingerprint enrollment not found');
+      throw new FingerprintError(404, 'FINGERPRINT_ENROLLMENT_NOT_FOUND', 'ไม่พบข้อมูลลายนิ้วมือที่ต้องการลบ');
     }
 
     return existing;

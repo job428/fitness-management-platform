@@ -148,6 +148,18 @@ export class PackageRepository {
     return rows[0] ?? null;
   }
 
+  async nextPackageCode(): Promise<string> {
+    const [rows] = await mysqlPool.query<Array<RowDataPacket & { max_num: number | null }>>(
+      `
+      SELECT MAX(CAST(SUBSTRING(package_code, 5) AS UNSIGNED)) AS max_num
+      FROM membership_packages
+      WHERE package_code REGEXP '^PKG-[0-9]+$'
+      `,
+    );
+    const next = Number(rows[0]?.max_num ?? 0) + 1;
+    return `PKG-${String(next).padStart(4, '0')}`;
+  }
+
   async create(input: CreatePackageInput): Promise<PackageRow> {
     const [result] = await mysqlPool.query<ResultSetHeader>(
       `
@@ -164,7 +176,7 @@ export class PackageRepository {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
       `,
       [
-        input.packageCode,
+        input.packageCode ?? '',
         input.packageName,
         input.price,
         input.durationDays,
@@ -199,7 +211,7 @@ export class PackageRepository {
       WHERE id = ? AND is_deleted = 0
       `,
       [
-        input.packageCode,
+        input.packageCode ?? '',
         input.packageName,
         input.price,
         input.durationDays,

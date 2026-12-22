@@ -20,6 +20,40 @@ export function createScannerRouter(): Router {
     void req;
   });
 
+  /** Broadcast fingerprint check-in results from local Windows bridge / kiosk UI to admin monitors. */
+  router.post('/scanner-events/fingerprint', (req, res) => {
+    const result = req.body?.result === 'rejected' ? 'rejected' : 'accepted';
+    const record = req.body?.checkIn?.record ?? req.body?.record ?? null;
+    const preview = req.body?.checkIn?.preview ?? req.body?.preview ?? null;
+    const memberId = String(record?.memberId ?? preview?.member?.id ?? '');
+    const message = typeof req.body?.message === 'string' ? req.body.message : undefined;
+
+    if (result === 'accepted' && !record) {
+      res.status(422).json({ error: { code: 'INVALID_FINGERPRINT_EVENT', message: 'checkIn.record is required' } });
+      return;
+    }
+
+    publishScannerEvent({
+      value: memberId ? `fingerprint:${memberId}` : 'fingerprint',
+      scannedAt: new Date().toISOString(),
+      source: typeof req.body?.source === 'string' ? req.body.source : 'customer-checkin-fingerprint',
+      result,
+      ...(result === 'accepted'
+        ? { checkIn: { record, preview } }
+        : {
+            error: {
+              code: typeof req.body?.code === 'string' ? req.body.code : 'FINGERPRINT_CHECKIN_REJECTED',
+              message: message ?? 'สแกนลายนิ้วมือไม่สำเร็จ',
+              ...(preview?.member?.fullName
+                ? { member: { name: String(preview.member.fullName), code: String(preview.member.memberCode ?? '') } }
+                : {}),
+            },
+          }),
+    });
+
+    res.status(200).json({ data: { ok: true } });
+  });
+
   router.post('/scanner-events', async (req, res, next) => {
     const value = typeof req.body?.value === 'string' ? req.body.value.trim() : '';
     if (!value) {

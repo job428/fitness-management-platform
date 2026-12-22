@@ -57,6 +57,10 @@ type Member = {
 
   packageName?: string | null;
 
+  fingerprintCount?: number;
+
+  hasFingerprint?: boolean;
+
   expiredAt: string;
 
   isDeleted?: boolean;
@@ -85,11 +89,19 @@ type MemberFormValues = {
 
   membership: string;
 
+  packageId: string;
+
   startDate: string;
 
   notes: string;
 
   avatarUrl: string;
+};
+
+type PackageOption = {
+  id: number;
+  packageName: string;
+  status: string;
 };
 
 type MemberFormErrors = Partial<Record<keyof MemberFormValues, string>>;
@@ -229,8 +241,8 @@ async function createMemberOnApi(values: MemberFormValues): Promise<Member> {
     lastName: values.lastName,
     phone: values.phone,
     gender: values.gender,
-    birthDate: values.birthDate,
-    branch: values.branch,
+    birthDate: values.birthDate || undefined,
+    branch: values.branch || '-',
     membership: values.membership,
     startDate: values.startDate,
     notes: values.notes,
@@ -376,449 +388,13 @@ const statusOptions: Array<'All' | MemberStatus> = ['All', 'Active', 'Paused', '
 
 const branchOptions = ['Asoke', 'Rama 9', 'Thonglor', 'Sukhumvit'];
 
-const packageOptions = ['Starter 3M', 'Silver 6M', 'Gold 12M', 'Platinum 12M'];
 
 const genderOptions: MemberGender[] = ['Male', 'Female', 'Other'];
 
 const fingerprintFingerOptions = [
-  'Right Thumb',
-  'Right Index',
-  'Left Thumb',
-  'Left Index',
-] as const;
-
-const mockMembers: Member[] = [
-  {
-    id: 1,
-    memberCode: 'MBR-2026-0001',
-    firstName: 'Aom',
-    lastName: 'Phattaraporn',
-    phone: '081-234-1001',
-    gender: 'Female',
-    birthDate: '1996-04-10',
-    branch: 'Asoke',
-    membership: 'Gold 12M',
-    startDate: '2026-01-14',
-    notes: 'ชอบคลาสโยคะตอนเย็น',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Today 08:12',
-    expiredAt: '2026-09-18',
-  },
-
-  {
-    id: 2,
-    memberCode: 'MBR-2026-0002',
-    firstName: 'Bank',
-    lastName: 'Jirapat',
-    phone: '081-234-1002',
-    gender: 'Male',
-    birthDate: '1992-09-02',
-    branch: 'Rama 9',
-    membership: 'Silver 6M',
-    startDate: '2026-02-02',
-    notes: 'ขอแจ้งเตือนก่อนหมดอายุ 7 วัน',
-    avatarUrl: '',
-    status: 'Paused',
-    lastCheckIn: '2 days ago',
-    expiredAt: '2026-11-02',
-  },
-
-  {
-    id: 3,
-    memberCode: 'MBR-2026-0003',
-    firstName: 'Chompoo',
-    lastName: 'Siri',
-    phone: '081-234-1003',
-    gender: 'Female',
-    birthDate: '1994-12-14',
-    branch: 'Thonglor',
-    membership: 'Platinum 12M',
-    startDate: '2026-01-05',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Today 07:45',
-    expiredAt: '2027-01-04',
-  },
-
-  {
-    id: 4,
-    memberCode: 'MBR-2026-0004',
-    firstName: 'Dome',
-    lastName: 'Krit',
-    phone: '081-234-1004',
-    gender: 'Male',
-    birthDate: '1989-07-19',
-    branch: 'Sukhumvit',
-    membership: 'Starter 3M',
-    startDate: '2025-09-01',
-    notes: 'ต่ออายุปลายเดือน',
-    avatarUrl: '',
-    status: 'Expired',
-    lastCheckIn: '11 days ago',
-    expiredAt: '2025-12-01',
-  },
-
-  {
-    id: 5,
-    memberCode: 'MBR-2026-0005',
-    firstName: 'Earn',
-    lastName: 'Nattida',
-    phone: '081-234-1005',
-    gender: 'Female',
-    birthDate: '1998-03-22',
-    branch: 'Asoke',
-    membership: 'Gold 12M',
-    startDate: '2026-02-18',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Yesterday 18:21',
-    expiredAt: '2026-08-11',
-  },
-
-  {
-    id: 6,
-    memberCode: 'MBR-2026-0006',
-    firstName: 'Film',
-    lastName: 'Piyawat',
-    phone: '081-234-1006',
-    gender: 'Male',
-    birthDate: '1991-05-05',
-    branch: 'Rama 9',
-    membership: 'Silver 6M',
-    startDate: '2026-01-11',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Today 06:55',
-    expiredAt: '2026-10-19',
-  },
-
-  {
-    id: 7,
-    memberCode: 'MBR-2026-0007',
-    firstName: 'Gift',
-    lastName: 'Prapa',
-    phone: '081-234-1007',
-    gender: 'Female',
-    birthDate: '1997-11-09',
-    branch: 'Thonglor',
-    membership: 'Platinum 12M',
-    startDate: '2026-01-28',
-    notes: 'ต้องการที่จอดรถ',
-    avatarUrl: '',
-    status: 'Paused',
-    lastCheckIn: '5 days ago',
-    expiredAt: '2026-12-08',
-  },
-
-  {
-    id: 8,
-    memberCode: 'MBR-2026-0008',
-    firstName: 'Hwan',
-    lastName: 'Napat',
-    phone: '081-234-1008',
-    gender: 'Male',
-    birthDate: '1993-01-29',
-    branch: 'Sukhumvit',
-    membership: 'Starter 3M',
-    startDate: '2026-03-01',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Today 09:05',
-    expiredAt: '2026-08-25',
-  },
-
-  {
-    id: 9,
-    memberCode: 'MBR-2026-0009',
-    firstName: 'Ice',
-    lastName: 'Kanyaphat',
-    phone: '081-234-1009',
-    gender: 'Female',
-    birthDate: '1995-08-17',
-    branch: 'Asoke',
-    membership: 'Gold 12M',
-    startDate: '2025-11-30',
-    notes: '',
-    avatarUrl: '',
-    status: 'Expired',
-    lastCheckIn: '14 days ago',
-    expiredAt: '2025-11-30',
-  },
-
-  {
-    id: 10,
-    memberCode: 'MBR-2026-0010',
-    firstName: 'Jay',
-    lastName: 'Saran',
-    phone: '081-234-1010',
-    gender: 'Male',
-    birthDate: '1990-06-12',
-    branch: 'Rama 9',
-    membership: 'Silver 6M',
-    startDate: '2026-01-20',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Today 10:16',
-    expiredAt: '2026-12-24',
-  },
-
-  {
-    id: 11,
-    memberCode: 'MBR-2026-0011',
-    firstName: 'Kaimook',
-    lastName: 'Pim',
-    phone: '081-234-1011',
-    gender: 'Female',
-    birthDate: '1999-10-30',
-    branch: 'Thonglor',
-    membership: 'Platinum 12M',
-    startDate: '2026-02-06',
-    notes: 'สมาชิกสายเวท',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Today 08:50',
-    expiredAt: '2027-02-14',
-  },
-
-  {
-    id: 12,
-    memberCode: 'MBR-2026-0012',
-    firstName: 'Lina',
-    lastName: 'Nicha',
-    phone: '081-234-1012',
-    gender: 'Female',
-    birthDate: '1994-04-18',
-    branch: 'Sukhumvit',
-    membership: 'Starter 3M',
-    startDate: '2026-01-09',
-    notes: '',
-    avatarUrl: '',
-    status: 'Paused',
-    lastCheckIn: '3 days ago',
-    expiredAt: '2026-09-09',
-  },
-
-  {
-    id: 13,
-    memberCode: 'MBR-2026-0013',
-    firstName: 'Mew',
-    lastName: 'Waraporn',
-    phone: '081-234-1013',
-    gender: 'Female',
-    birthDate: '1996-02-03',
-    branch: 'Asoke',
-    membership: 'Gold 12M',
-    startDate: '2026-03-05',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Yesterday 19:32',
-    expiredAt: '2026-07-30',
-  },
-
-  {
-    id: 14,
-    memberCode: 'MBR-2026-0014',
-    firstName: 'Non',
-    lastName: 'Thanakorn',
-    phone: '081-234-1014',
-    gender: 'Male',
-    birthDate: '1988-11-11',
-    branch: 'Rama 9',
-    membership: 'Silver 6M',
-    startDate: '2025-12-18',
-    notes: '',
-    avatarUrl: '',
-    status: 'Expired',
-    lastCheckIn: '18 days ago',
-    expiredAt: '2025-12-18',
-  },
-
-  {
-    id: 15,
-    memberCode: 'MBR-2026-0015',
-    firstName: 'Om',
-    lastName: 'Suparat',
-    phone: '081-234-1015',
-    gender: 'Male',
-    birthDate: '1993-09-01',
-    branch: 'Thonglor',
-    membership: 'Platinum 12M',
-    startDate: '2026-03-10',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Today 11:21',
-    expiredAt: '2027-03-10',
-  },
-
-  {
-    id: 16,
-    memberCode: 'MBR-2026-0016',
-    firstName: 'Ploy',
-    lastName: 'Rattana',
-    phone: '081-234-1016',
-    gender: 'Female',
-    birthDate: '1997-06-24',
-    branch: 'Sukhumvit',
-    membership: 'Starter 3M',
-    startDate: '2026-02-02',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Today 07:18',
-    expiredAt: '2026-09-28',
-  },
-
-  {
-    id: 17,
-    memberCode: 'MBR-2026-0017',
-    firstName: 'Q',
-    lastName: 'Nattawat',
-    phone: '081-234-1017',
-    gender: 'Male',
-    birthDate: '1991-12-08',
-    branch: 'Asoke',
-    membership: 'Gold 12M',
-    startDate: '2026-01-25',
-    notes: '',
-    avatarUrl: '',
-    status: 'Paused',
-    lastCheckIn: '4 days ago',
-    expiredAt: '2026-11-11',
-  },
-
-  {
-    id: 18,
-    memberCode: 'MBR-2026-0018',
-    firstName: 'Rinny',
-    lastName: 'Ploen',
-    phone: '081-234-1018',
-    gender: 'Female',
-    birthDate: '1998-08-08',
-    branch: 'Rama 9',
-    membership: 'Silver 6M',
-    startDate: '2026-01-18',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Today 09:41',
-    expiredAt: '2026-10-03',
-  },
-
-  {
-    id: 19,
-    memberCode: 'MBR-2026-0019',
-    firstName: 'Sunny',
-    lastName: 'Chatchai',
-    phone: '081-234-1019',
-    gender: 'Male',
-    birthDate: '1987-02-21',
-    branch: 'Thonglor',
-    membership: 'Platinum 12M',
-    startDate: '2025-10-16',
-    notes: '',
-    avatarUrl: '',
-    status: 'Expired',
-    lastCheckIn: '21 days ago',
-    expiredAt: '2025-10-16',
-  },
-
-  {
-    id: 20,
-    memberCode: 'MBR-2026-0020',
-    firstName: 'Tay',
-    lastName: 'Tawan',
-    phone: '081-234-1020',
-    gender: 'Male',
-    birthDate: '1994-03-03',
-    branch: 'Sukhumvit',
-    membership: 'Starter 3M',
-    startDate: '2026-02-11',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Today 06:42',
-    expiredAt: '2026-08-31',
-  },
-
-  {
-    id: 21,
-    memberCode: 'MBR-2026-0021',
-    firstName: 'Upa',
-    lastName: 'Pichaya',
-    phone: '081-234-1021',
-    gender: 'Female',
-    birthDate: '1996-12-16',
-    branch: 'Asoke',
-    membership: 'Gold 12M',
-    startDate: '2026-03-18',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Yesterday 17:05',
-    expiredAt: '2026-12-31',
-  },
-
-  {
-    id: 22,
-    memberCode: 'MBR-2026-0022',
-    firstName: 'View',
-    lastName: 'Risa',
-    phone: '081-234-1022',
-    gender: 'Female',
-    birthDate: '1992-07-27',
-    branch: 'Rama 9',
-    membership: 'Silver 6M',
-    startDate: '2026-01-02',
-    notes: '',
-    avatarUrl: '',
-    status: 'Paused',
-    lastCheckIn: '6 days ago',
-    expiredAt: '2026-11-22',
-  },
-
-  {
-    id: 23,
-    memberCode: 'MBR-2026-0023',
-    firstName: 'Win',
-    lastName: 'Methee',
-    phone: '081-234-1023',
-    gender: 'Male',
-    birthDate: '1990-04-09',
-    branch: 'Thonglor',
-    membership: 'Platinum 12M',
-    startDate: '2026-04-01',
-    notes: '',
-    avatarUrl: '',
-    status: 'Active',
-    lastCheckIn: 'Today 10:06',
-    expiredAt: '2027-04-01',
-  },
-
-  {
-    id: 24,
-    memberCode: 'MBR-2026-0024',
-    firstName: 'Yui',
-    lastName: 'Arisa',
-    phone: '081-234-1024',
-    gender: 'Female',
-    birthDate: '1998-11-04',
-    branch: 'Sukhumvit',
-    membership: 'Starter 3M',
-    startDate: '2025-12-27',
-    notes: '',
-    avatarUrl: '',
-    status: 'Expired',
-    lastCheckIn: '9 days ago',
-    expiredAt: '2025-12-27',
-  },
+  'นิ้วที่ 1',
+  'นิ้วที่ 2',
+  'นิ้วที่ 3',
 ];
 
 function formatFullName(member: Pick<Member, 'firstName' | 'lastName'>) {
@@ -849,9 +425,11 @@ function createEmptyForm(nextCode: string): MemberFormValues {
 
     birthDate: '',
 
-    branch: 'Asoke',
+    branch: '-',
 
-    membership: 'Gold 12M',
+    membership: '',
+
+    packageId: '',
 
     startDate: getTodayDateString(),
 
@@ -875,9 +453,11 @@ function createMemberFormValues(member: Member): MemberFormValues {
 
     birthDate: member.birthDate,
 
-    branch: member.branch,
+    branch: member.branch || '-',
 
     membership: member.membership,
+
+    packageId: '',
 
     startDate: member.startDate,
 
@@ -903,9 +483,9 @@ function validateMemberForm(values: MemberFormValues) {
 
   if (!values.startDate) errors.startDate = 'กรุณาเลือกวันที่เริ่มสมาชิก';
 
-  if (!values.branch) errors.branch = 'กรุณาเลือกสาขา';
+  // สาขายังไม่ใช้ในฟอร์ม — ส่งค่า default ไป backend
 
-  if (!values.membership) errors.membership = 'กรุณาเลือกแพ็กเกจสมาชิก';
+  if (!values.packageId || !values.membership) errors.membership = 'กรุณาเลือกแพ็กเกจสมาชิก';
 
   if (!values.gender) errors.gender = 'กรุณาเลือกเพศ';
 
@@ -1682,23 +1262,58 @@ function MemberDialog({
 
   onSave: (values: MemberFormValues) => Promise<MemberSaveResult>;
 }) {
+  const navigate = useNavigate();
   const [values, setValues] = useState<MemberFormValues>(() =>
-    member
-      ? {
-          memberCode: member.memberCode,
-          firstName: member.firstName,
-          lastName: member.lastName,
-          phone: member.phone,
-          gender: member.gender,
-          birthDate: member.birthDate,
-          branch: member.branch,
-          membership: member.membership,
-          startDate: member.startDate,
-          notes: member.notes,
-          avatarUrl: member.avatarUrl,
-        }
-      : createEmptyForm(nextMemberCode),
+    member ? createMemberFormValues(member) : createEmptyForm(nextMemberCode),
   );
+  const [packageOptions, setPackageOptions] = useState<PackageOption[]>([]);
+  const [packagesLoading, setPackagesLoading] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadPackages() {
+      setPackagesLoading(true);
+      try {
+        const response = await apiRequest<{ data: PackageOption[] }>(
+          '/packages?page=1&limit=100&status=Active&sortBy=packageName&sortOrder=asc',
+        );
+        if (cancelled) return;
+        const options = (response.data ?? []).map((item) => ({
+          id: Number(item.id),
+          packageName: item.packageName,
+          status: item.status,
+        }));
+        setPackageOptions(options);
+        setValues((current) => {
+          if (current.packageId || options.length === 0) return current;
+          const first = options[0];
+          if (!member) {
+            if (!first) return current;
+            return {
+              ...current,
+              packageId: String(first.id),
+              membership: first.packageName,
+            };
+          }
+          const matched = options.find((item) => item.packageName === current.membership);
+          if (!matched) return current;
+          return {
+            ...current,
+            packageId: String(matched.id),
+            membership: matched.packageName,
+          };
+        });
+      } catch {
+        if (!cancelled) setPackageOptions([]);
+      } finally {
+        if (!cancelled) setPackagesLoading(false);
+      }
+    }
+    void loadPackages();
+    return () => {
+      cancelled = true;
+    };
+  }, [member]);
 
   const [errors, setErrors] = useState<MemberFormErrors>({});
 
@@ -1711,6 +1326,7 @@ function MemberDialog({
     birthDate: false,
     branch: false,
     membership: false,
+    packageId: false,
     startDate: false,
     notes: false,
     avatarUrl: false,
@@ -1722,7 +1338,7 @@ function MemberDialog({
 
   const [savedMemberId, setSavedMemberId] = useState<number | null>(null);
 
-  const [fingerName, setFingerName] = useState<string>(fingerprintFingerOptions[0]);
+  const [fingerName, setFingerName] = useState<string>(fingerprintFingerOptions[0] ?? 'นิ้วที่ 1');
 
   const [isEnrolling, setIsEnrolling] = useState(false);
 
@@ -1769,7 +1385,7 @@ function MemberDialog({
     setErrors({});
     setSubmitError(null);
     setSavedMemberId(null);
-    setFingerName(fingerprintFingerOptions[0]);
+    setFingerName(fingerprintFingerOptions[0] ?? 'นิ้วที่ 1');
     setIsEnrolling(false);
     setEnrollError(null);
     setEnrollStatus(null);
@@ -1941,12 +1557,11 @@ function MemberDialog({
 
           if (result.success) {
             if (mode === 'add' && result.createdMemberId != null) {
-              setSavedMemberId(result.createdMemberId);
-              setFingerprintStep('scan');
-              setFingerprintSamples([]);
-              setScanLoading(false);
-              setEnrollError(null);
-              setEnrollStatus('สมาชิกพร้อมแล้ว วางนิ้วเพื่อเริ่มสแกนได้เลย');
+              // ใช้หน้า /fingerprints/enrollment เป็นหลัก ไม่ใช้ UI สแกนแยกในฟอร์มเพิ่มสมาชิก
+              onClose();
+              navigate(
+                `/fingerprints/enrollment?memberId=${encodeURIComponent(String(result.createdMemberId))}`,
+              );
               return;
             }
 
@@ -1984,18 +1599,6 @@ function MemberDialog({
         />
 
         <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-2 md:col-span-2">
-            <span className="text-sm text-slate-300">รหัสสมาชิก</span>
-
-            <TextField
-              value={values.memberCode}
-              readOnly
-              className="cursor-not-allowed opacity-80"
-            />
-
-            <p className="text-xs text-slate-500">รหัสสำหรับแสดงผลก่อนบันทึก</p>
-          </div>
-
           <label className="space-y-2">
             <span className="text-sm text-slate-300">ชื่อ</span>
 
@@ -2071,33 +1674,31 @@ function MemberDialog({
             ) : null}
           </label>
 
-          <label className="space-y-2">
-            <span className="text-sm text-slate-300">สาขา</span>
-
-            <SelectField
-              value={values.branch}
-              onChange={(event) => setField('branch', event.target.value)}
-            >
-              {branchOptions.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </SelectField>
-
-            {showError('branch') ? <p className="text-xs text-rose-300">{errors.branch}</p> : null}
-          </label>
-
-          <label className="space-y-2">
+          <label className="space-y-2 md:col-span-2">
             <span className="text-sm text-slate-300">แพ็กเกจสมาชิก</span>
 
             <SelectField
-              value={values.membership}
-              onChange={(event) => setField('membership', event.target.value)}
+              value={values.packageId}
+              onChange={(event) => {
+                const packageId = event.target.value;
+                const selected = packageOptions.find((item) => String(item.id) === packageId);
+                setValues((current) => ({
+                  ...current,
+                  packageId,
+                  membership: selected?.packageName ?? '',
+                }));
+                setTouched((current) => ({ ...current, membership: true, packageId: true }));
+                setErrors((current) => {
+                  const next = { ...current };
+                  delete next.membership;
+                  return next;
+                });
+              }}
             >
+              <option value="">{packagesLoading ? 'กำลังโหลดแพ็กเกจ...' : '-- เลือกแพ็กเกจ --'}</option>
               {packageOptions.map((option) => (
-                <option key={option} value={option}>
-                  {option}
+                <option key={option.id} value={String(option.id)}>
+                  {option.packageName}
                 </option>
               ))}
             </SelectField>
@@ -2156,7 +1757,7 @@ function MemberDialog({
               </p>
             </div>
             <div className="rounded-full border border-cyan-200/20 px-3 py-1 text-xs text-cyan-50/80">
-              รหัสสมาชิก {values.memberCode}
+              ลงทะเบียนลายนิ้วมือ
             </div>
           </div>
 
@@ -2642,6 +2243,27 @@ function MembersPage() {
 
     try {
       const created = await createMemberOnApi(values);
+      if (values.packageId) {
+        try {
+          await apiRequest('/memberships', {
+            method: 'POST',
+            body: JSON.stringify({
+              memberId: String(created.id),
+              packageId: Number(values.packageId),
+              startDate: values.startDate || undefined,
+            }),
+          });
+        } catch (assignError) {
+          console.warn('assign membership after create failed', assignError);
+          setMembers((current) => [created, ...current]);
+          pushToast(
+            'warning',
+            'เพิ่มสมาชิกแล้ว',
+            'บันทึกสมาชิกสำเร็จ แต่ยังมอบแพ็กเกจไม่สำเร็จ — ไปที่เมนูมอบแพ็กเกจได้',
+          );
+          return { success: true, createdMemberId: created.id };
+        }
+      }
       setMembers((current) => [created, ...current]);
       pushToast(
         'success',
@@ -2951,7 +2573,9 @@ function MembersPage() {
                             )
                           }
                         >
-                          ลงทะเบียนลายนิ้วมือ
+                          {member.hasFingerprint || (member.fingerprintCount ?? 0) > 0
+                            ? 'เพิ่ม/แก้ไข ลายนิ้วมือ'
+                            : 'ลงทะเบียนลายนิ้วมือ'}
                         </ActionButton>
 
                         <ActionButton variant="danger" onClick={() => deleteMember(member)}>
@@ -3165,7 +2789,9 @@ function MembersPage() {
                 );
               }}
             >
-              ลงทะเบียนลายนิ้วมือ
+              {selectedMember.hasFingerprint || (selectedMember.fingerprintCount ?? 0) > 0
+                ? 'เพิ่ม/แก้ไข ลายนิ้วมือ'
+                : 'ลงทะเบียนลายนิ้วมือ'}
             </ActionButton>
 
             <ActionButton variant="danger" onClick={() => deleteMember(selectedMember)}>

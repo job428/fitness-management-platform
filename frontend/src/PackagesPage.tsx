@@ -49,11 +49,15 @@ type ToastItem = {
   description: string;
 };
 
+type DurationType = 'daily' | 'monthly' | 'yearly';
+
 type PackageFormState = {
   packageName: string;
   packageCode: string;
   price: string;
-  durationDays: string;
+  durationType: DurationType;
+  durationAmount: string; // days / months / years depending on durationType
+  durationDays: string; // kept for error mapping compatibility
   sessionLimit: string;
   unlimited: boolean;
   color: string;
@@ -61,10 +65,30 @@ type PackageFormState = {
   status: PackageStatus;
 };
 
+function inferDurationType(durationDays: number): DurationType {
+  if (durationDays >= 360) return 'yearly';
+  if (durationDays >= 28) return 'monthly';
+  return 'daily';
+}
+
+function amountFromDurationDays(durationDays: number, durationType: DurationType): string {
+  if (durationType === 'yearly') return String(Math.max(1, Math.round(durationDays / 365)));
+  if (durationType === 'monthly') return String(Math.max(1, Math.round(durationDays / 30)));
+  return String(durationDays);
+}
+
+function durationDaysFromAmount(amount: number, durationType: DurationType): number {
+  if (durationType === 'yearly') return Math.max(1, Math.round(amount * 365));
+  if (durationType === 'monthly') return Math.max(1, Math.round(amount * 30));
+  return Math.max(1, Math.round(amount));
+}
+
 const defaultFormState: PackageFormState = {
   packageName: '',
   packageCode: '',
   price: '',
+  durationType: 'daily',
+  durationAmount: '',
   durationDays: '',
   sessionLimit: '',
   unlimited: true,
@@ -106,7 +130,7 @@ function formatCurrency(value: number): string {
 }
 
 function formatSessionLimit(item: PackageItem): string {
-  return item.isUnlimited || item.sessionLimit == null ? 'Unlimited' : `${item.sessionLimit} ครั้ง`;
+  return item.isUnlimited || item.sessionLimit == null ? 'ไม่จำกัดวัน' : `${item.sessionLimit} วัน`;
 }
 
 function createToastId(): string {
@@ -183,17 +207,20 @@ export function PackagesPage() {
 
   function openCreateForm(): void {
     setEditingPackageId(null);
-    setForm(defaultFormState);
+    setForm({ ...defaultFormState });
     setFormErrors({});
     setIsFormOpen(true);
   }
 
   function openEditForm(item: PackageItem): void {
+    const durationType = inferDurationType(item.durationDays);
     setEditingPackageId(item.id);
     setForm({
       packageName: item.packageName,
       packageCode: item.packageCode,
       price: String(item.price),
+      durationType,
+      durationAmount: amountFromDurationDays(item.durationDays, durationType),
       durationDays: String(item.durationDays),
       sessionLimit: item.sessionLimit == null ? '' : String(item.sessionLimit),
       unlimited: item.isUnlimited,
@@ -234,11 +261,21 @@ export function PackagesPage() {
     setSaveLoading(true);
     setFormErrors({});
 
+    const amount = Number(form.durationAmount);
+    if (!Number.isFinite(amount) || amount < 1) {
+      const label =
+        form.durationType === 'yearly' ? 'จำนวนปี' : form.durationType === 'monthly' ? 'จำนวนเดือน' : 'จำนวนวัน';
+      setFormErrors({ durationDays: `กรุณากรอก${label}อย่างน้อย 1` });
+      setSaveLoading(false);
+      addToast('error', 'บันทึกไม่สำเร็จ', `กรุณากรอก${label}`);
+      return;
+    }
+    const durationDays = durationDaysFromAmount(amount, form.durationType);
+
     const payload = {
       packageName: form.packageName.trim(),
-      packageCode: form.packageCode.trim().toUpperCase(),
       price: Number(form.price),
-      durationDays: Number(form.durationDays),
+      durationDays,
       sessionLimit: form.unlimited ? null : Number(form.sessionLimit),
       color: form.color,
       description: form.description.trim() || undefined,
@@ -327,7 +364,7 @@ export function PackagesPage() {
                     applySearch();
                   }
                 }}
-                placeholder="ค้นหาชื่อแพ็กเกจ, รหัสแพ็กเกจ หรือคำอธิบาย"
+                placeholder="ค้นหาชื่อแพ็กเกจ หรือคำอธิบาย"
                 className="w-full rounded-2xl border border-slate-700 bg-slate-950/60 px-4 py-3 text-sm outline-none transition placeholder:text-slate-500 focus:border-cyan-400"
               />
             </div>
@@ -379,12 +416,11 @@ export function PackagesPage() {
           </div>
 
           <div className="mt-4 overflow-hidden rounded-2xl border border-slate-800">
-            <div className="hidden grid-cols-[1.4fr_1fr_0.6fr_0.8fr_0.7fr_0.8fr_auto] gap-3 border-b border-slate-800 bg-slate-950/80 px-4 py-3 text-xs font-semibold uppercase tracking-[0.2em] text-slate-400 md:grid">
+            <div className="hidden grid-cols-[1.6fr_0.7fr_0.8fr_0.8fr_0.8fr_auto] gap-3 border-b border-slate-800 bg-slate-950/80 px-4 py-3 text-xs font-semibold uppercase tracking-[0.2em] text-slate-400 md:grid">
               <div>แพ็กเกจ</div>
-              <div>รหัส</div>
               <div>ราคา</div>
               <div>จำนวนวัน</div>
-              <div>จำนวนครั้ง</div>
+              <div>วันใช้งาน</div>
               <div>สถานะ</div>
               <div>จัดการ</div>
             </div>
@@ -395,7 +431,7 @@ export function PackagesPage() {
               ) : null}
 
               {packages.map((item) => (
-                <div key={item.id} className="grid gap-3 px-4 py-4 md:grid-cols-[1.4fr_1fr_0.6fr_0.8fr_0.7fr_0.8fr_auto] md:items-center">
+                <div key={item.id} className="grid gap-3 px-4 py-4 md:grid-cols-[1.6fr_0.7fr_0.8fr_0.8fr_0.8fr_auto] md:items-center">
                   <div>
                     <div className="flex items-center gap-3">
                       <span className="h-4 w-4 rounded-full border border-white/20" style={{ backgroundColor: item.color }} />
@@ -405,7 +441,6 @@ export function PackagesPage() {
                       </div>
                     </div>
                   </div>
-                  <div className="text-sm text-slate-300 md:font-mono">{item.packageCode}</div>
                   <div className="text-sm text-slate-200">{formatCurrency(item.price)}</div>
                   <div className="text-sm text-slate-200">{item.durationDays} วัน</div>
                   <div className="text-sm text-slate-200">{formatSessionLimit(item)}</div>
@@ -485,39 +520,21 @@ export function PackagesPage() {
             </div>
 
             <form className="mt-5 grid gap-4" onSubmit={(event) => void handleSubmit(event)}>
-              <div className="grid gap-4 md:grid-cols-2">
-                <Field label="ชื่อแพ็กเกจ" error={formErrors.packageName}>
-                  <input
-                    value={form.packageName}
-                    onChange={(event) => updateField('packageName', event.target.value)}
-                    className="w-full rounded-2xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm outline-none focus:border-cyan-400"
-                  />
-                </Field>
-                <Field label="รหัสแพ็กเกจ" error={formErrors.packageCode}>
-                  <input
-                    value={form.packageCode}
-                    onChange={(event) => updateField('packageCode', event.target.value.toUpperCase())}
-                    className="w-full rounded-2xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm outline-none focus:border-cyan-400"
-                  />
-                </Field>
-              </div>
+              <Field label="ชื่อแพ็กเกจ" error={formErrors.packageName}>
+                <input
+                  value={form.packageName}
+                  onChange={(event) => updateField('packageName', event.target.value)}
+                  className="w-full rounded-2xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm outline-none focus:border-cyan-400"
+                />
+              </Field>
 
-              <div className="grid gap-4 md:grid-cols-3">
+              <div className="grid gap-4 md:grid-cols-2">
                 <Field label="ราคา" error={formErrors.price}>
                   <input
                     type="number"
                     min="0"
                     value={form.price}
                     onChange={(event) => updateField('price', event.target.value)}
-                    className="w-full rounded-2xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm outline-none focus:border-cyan-400"
-                  />
-                </Field>
-                <Field label="จำนวนวัน" error={formErrors.durationDays}>
-                  <input
-                    type="number"
-                    min="1"
-                    value={form.durationDays}
-                    onChange={(event) => updateField('durationDays', event.target.value)}
                     className="w-full rounded-2xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm outline-none focus:border-cyan-400"
                   />
                 </Field>
@@ -533,8 +550,72 @@ export function PackagesPage() {
                 </Field>
               </div>
 
+              <Field label="ประเภทระยะเวลา" error={formErrors.durationDays}>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {(
+                    [
+                      { value: 'daily', label: 'รายวัน' },
+                      { value: 'monthly', label: 'รายเดือน' },
+                      { value: 'yearly', label: 'รายปี' },
+                    ] as const
+                  ).map((option) => {
+                    const active = form.durationType === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => {
+                          setForm((current) => ({
+                            ...current,
+                            durationType: option.value,
+                            durationAmount: current.durationAmount || (option.value === 'daily' ? '' : '1'),
+                          }));
+                          setFormErrors((current) => {
+                            const next = { ...current };
+                            delete next.durationDays;
+                            return next;
+                          });
+                        }}
+                        className={`rounded-2xl border px-4 py-3 text-sm font-semibold transition ${
+                          active
+                            ? 'border-cyan-400 bg-cyan-500/15 text-cyan-200'
+                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Field>
+
+              <Field
+                label={
+                  form.durationType === 'yearly'
+                    ? 'จำนวนปี'
+                    : form.durationType === 'monthly'
+                      ? 'จำนวนเดือน'
+                      : 'จำนวนวัน'
+                }
+                error={formErrors.durationDays}
+              >
+                <input
+                  type="number"
+                  min="1"
+                  value={form.durationAmount}
+                  onChange={(event) => updateField('durationAmount', event.target.value)}
+                  placeholder={
+                    form.durationType === 'yearly' ? 'เช่น 1' : form.durationType === 'monthly' ? 'เช่น 1' : 'เช่น 7'
+                  }
+                  className="w-full rounded-2xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm outline-none focus:border-cyan-400"
+                />
+                <p className="mt-2 text-xs text-slate-400">
+                  วันเริ่ม-สิ้นสุดจะคิดตอนมอบแพ็กเกจให้สมาชิก จากวันที่สมัคร/เริ่มใช้งาน
+                </p>
+              </Field>
+
               <div className="grid gap-4 md:grid-cols-[1fr_0.9fr]">
-                <Field label="จำนวนครั้ง" error={formErrors.sessionLimit}>
+                <Field label="จำนวนวันใช้งาน" error={formErrors.sessionLimit}>
                   <div className="space-y-3 rounded-2xl border border-slate-700 bg-slate-900 px-4 py-3">
                     <label className="flex items-center gap-2 text-sm text-slate-200">
                       <input
@@ -548,7 +629,7 @@ export function PackagesPage() {
                           }))
                         }
                       />
-                      Unlimited
+                      ไม่จำกัดวันใช้งาน
                     </label>
                     <input
                       type="number"
@@ -556,9 +637,12 @@ export function PackagesPage() {
                       disabled={form.unlimited}
                       value={form.sessionLimit}
                       onChange={(event) => updateField('sessionLimit', event.target.value)}
-                      placeholder="เช่น 12"
+                      placeholder="เช่น 7"
                       className="w-full rounded-2xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm outline-none disabled:cursor-not-allowed disabled:opacity-50 focus:border-cyan-400"
                     />
+                    <p className="text-xs text-slate-400">
+                      กรอก 7 = มาใช้ได้ 7 วัน (วันไหนก็ได้) สแกนวันเดียวกันนับเป็น 1 วัน
+                    </p>
                   </div>
                 </Field>
                 <Field label="สีของแพ็กเกจ" error={formErrors.color}>

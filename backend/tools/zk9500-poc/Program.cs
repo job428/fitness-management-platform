@@ -191,7 +191,7 @@ internal sealed class PocHostForm : Form
             // This prevents registering the same finger to another member.
             if (_fpCacheHandle != 0)
             {
-                var duplicateScore = 8;
+                var duplicateScore = 3;
                 var duplicateProcessed = 0;
                 var duplicateId = _sensor.IdentificationInFPCacheDB(_fpCacheHandle, e.aTemplate, ref duplicateScore, ref duplicateProcessed);
                 WriteLine($"RESULT|status=ok|step=identify|fid={duplicateId}|score={duplicateScore}|processed={duplicateProcessed}");
@@ -207,7 +207,7 @@ internal sealed class PocHostForm : Form
         var template10 = _sensor.GetTemplateAsStringEx("10");
         if (_fpCacheHandle != 0)
         {
-            var score = 8;
+            var score = 3;
             var processed = 0;
             var identifiedId = _sensor.IdentificationInFPCacheDB(_fpCacheHandle, e.aTemplate, ref score, ref processed);
             WriteLine($"RESULT|status=ok|step=identify|fid={identifiedId}|score={score}|processed={processed}");

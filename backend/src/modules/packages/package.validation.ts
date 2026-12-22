@@ -185,7 +185,6 @@ export function parsePackageCreateBody(raw: Record<string, unknown>): ParsedPack
   const status = parseEnumValue(typeof raw.status === 'string' ? raw.status : undefined, packageStatuses, 'status', errors);
 
   if (!packageName) errors.push({ field: 'packageName', reason: 'is required' });
-  if (!packageCode) errors.push({ field: 'packageCode', reason: 'is required' });
   if (price === undefined) errors.push({ field: 'price', reason: 'is required' });
   if (!durationDays) errors.push({ field: 'durationDays', reason: 'is required' });
   if (!color) errors.push({ field: 'color', reason: 'is required' });
@@ -197,13 +196,17 @@ export function parsePackageCreateBody(raw: Record<string, unknown>): ParsedPack
 
   const value: CreatePackageInput = {
     packageName: packageName!,
-    packageCode: packageCode!,
     price: price!,
     durationDays: durationDays!,
     sessionLimit: sessionLimit === undefined ? null : sessionLimit,
     color: color!,
     status: status!,
   };
+
+  // packageCode is optional — backend generates it for new packages.
+  if (packageCode) {
+    value.packageCode = packageCode.toUpperCase();
+  }
 
   if (description !== undefined) {
     value.description = description;

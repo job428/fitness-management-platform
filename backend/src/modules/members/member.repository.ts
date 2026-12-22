@@ -199,6 +199,9 @@ export class MemberRepository {
            JOIN membership_packages p ON p.id = mm.package_id
           WHERE mm.member_id = m.id AND mm.status = 'Active'
           ORDER BY mm.id DESC LIMIT 1) AS active_package_name,
+        (SELECT COUNT(*)
+           FROM fingerprint_enrollments fe
+          WHERE fe.member_id = m.id) AS fingerprint_count,
         m.expired_at,
         m.is_deleted,
         m.created_at,
@@ -231,26 +234,34 @@ export class MemberRepository {
     const [rows] = await mysqlPool.query<MemberRow[]>(
       `
       SELECT
-        id,
-        member_code,
-        first_name,
-        last_name,
-        phone,
-        gender,
-        birth_date,
-        branch,
-        membership,
-        start_date,
-        notes,
-        avatar_url,
-        status,
-        last_check_in,
-        expired_at,
-        is_deleted,
-        created_at,
-        updated_at
-      FROM members
-      WHERE id = ? AND is_deleted = 0
+        m.id,
+        m.member_code,
+        m.first_name,
+        m.last_name,
+        m.phone,
+        m.gender,
+        m.birth_date,
+        m.branch,
+        m.membership,
+        m.start_date,
+        m.notes,
+        m.avatar_url,
+        m.status,
+        m.last_check_in,
+        (SELECT p.package_name
+           FROM member_memberships mm
+           JOIN membership_packages p ON p.id = mm.package_id
+          WHERE mm.member_id = m.id AND mm.status = 'Active'
+          ORDER BY mm.id DESC LIMIT 1) AS active_package_name,
+        (SELECT COUNT(*)
+           FROM fingerprint_enrollments fe
+          WHERE fe.member_id = m.id) AS fingerprint_count,
+        m.expired_at,
+        m.is_deleted,
+        m.created_at,
+        m.updated_at
+      FROM members m
+      WHERE m.id = ? AND m.is_deleted = 0
       LIMIT 1
       `,
       [id],

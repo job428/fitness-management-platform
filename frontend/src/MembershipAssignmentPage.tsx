@@ -341,7 +341,7 @@ export function MembershipAssignmentPage() {
                     </div>
                     <p>หมดอายุ: {currentMembership.expireDate}</p>
                     <p>เหลือ {currentMembership.remainingDays} วัน</p>
-                    <p>เหลือสิทธิ์ใช้: {currentMembership.remainingVisits == null ? 'Unlimited' : `${currentMembership.remainingVisits} ครั้ง`}</p>
+                    <p>เหลือวันใช้งาน: {currentMembership.remainingVisits == null ? 'ไม่จำกัด' : `${currentMembership.remainingVisits} วัน`}</p>
                     <p className="text-slate-400">{currentMembership.remark || 'ไม่มีหมายเหตุ'}</p>
                   </div>
                 ) : (

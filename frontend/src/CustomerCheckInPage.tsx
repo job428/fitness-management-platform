@@ -72,7 +72,8 @@ async function scanFingerprint(signal: AbortSignal): Promise<CheckInResponse> {
     return await fingerprintDeviceRequest<CheckInResponse>('/fingerprints/device/scan', {
       method: 'POST',
       signal,
-      body: JSON.stringify({}),
+      // Keep kiosk loops short so enrollment can take the scanner without long waits.
+      body: JSON.stringify({ timeoutMs: 12000 }),
     });
   } catch (error) {
     if (error instanceof DeviceApiError) {
@@ -94,6 +95,7 @@ export default function CustomerCheckInPage() {
   const [deniedMember, setDeniedMember] = useState<{ name: string; code: string } | null>(null);
   const [fingerprintOnline, setFingerprintOnline] = useState(false);
   const [fingerprintHasTemplates, setFingerprintHasTemplates] = useState(false);
+  const [enrollmentLock, setEnrollmentLock] = useState(false);
   const [qrOnline, setQrOnline] = useState(false);
   const [displayAvatarUrl, setDisplayAvatarUrl] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -161,6 +163,7 @@ export default function CustomerCheckInPage() {
   const runScan = useCallback(async () => {
     // จอ kiosk ต้องสแกนได้ตลอด แม้หน้าต่างจะไม่ได้โฟกัส (เช่น แอดมินคลิกไปหน้าต่างอื่น)
     if (!mountedRef.current || busyRef.current) return;
+    if (enrollmentLock) { scheduleScan(1500); return; }
     // มีการ์ดผลเช็กอินกำลังแสดงอยู่ (เช่น เพิ่งสแกน QR) -> ไม่ต้องไปกวาดลายนิ้วมือทับ
     if (resultShownRef.current) { scheduleScan(1200); return; }
     busyRef.current = true;
@@ -176,6 +179,21 @@ export default function CustomerCheckInPage() {
       setPhase(canCheckIn ? 'success' : 'denied');
       void playKioskTone(canCheckIn ? 'success' : 'error');
       setMessage(canCheckIn ? 'เช็กอินสำเร็จ ยินดีต้อนรับค่ะ' : response.preview?.eligibility?.reason ?? 'ไม่สามารถเช็กอินได้');
+      // Local Windows bridge check-in won't hit Linux publishScannerEvent — notify admin /checkin monitors.
+      void fetch(`${apiBaseUrl}/scanner-events/fingerprint`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          result: canCheckIn ? 'accepted' : 'rejected',
+          source: 'customer-checkin-fingerprint',
+          matchScore: response.matchScore ?? null,
+          message: canCheckIn ? undefined : response.preview?.eligibility?.reason ?? 'ไม่สามารถเช็กอินได้',
+          checkIn: {
+            record: response.checkIn ?? null,
+            preview: response.preview ?? null,
+          },
+        }),
+      }).catch(() => undefined);
       markResultShown();
       startResultProgress();
       armResultTimer(6500, clearResult);
@@ -231,7 +249,7 @@ export default function CustomerCheckInPage() {
       busyRef.current = false;
       abortRef.current = null;
     }
-  }, [scheduleScan, startResultProgress, armResultTimer, clearResult, markResultShown]);
+  }, [scheduleScan, startResultProgress, armResultTimer, clearResult, markResultShown, enrollmentLock]);
 
   useEffect(() => {
     let closed = false;
@@ -398,6 +416,58 @@ export default function CustomerCheckInPage() {
   const isDenied = phase === 'denied';
 
 
+
+  useEffect(() => {
+    const applyOwner = (owner: unknown) => {
+      if (owner === 'enrollment') {
+        setEnrollmentLock(true);
+        abortRef.current?.abort();
+        busyRef.current = false;
+      } else if (owner === 'released') {
+        setEnrollmentLock(false);
+      }
+    };
+
+    const readStorageLock = () => {
+      try {
+        const raw = window.localStorage.getItem('fitness-fingerprint-device-lock');
+        if (!raw) {
+          setEnrollmentLock(false);
+          return;
+        }
+        const parsed = JSON.parse(raw) as { owner?: string; at?: number };
+        // auto-expire stale locks after 3 minutes
+        if (parsed.at && Date.now() - parsed.at > 180_000) {
+          window.localStorage.removeItem('fitness-fingerprint-device-lock');
+          setEnrollmentLock(false);
+          return;
+        }
+        applyOwner(parsed.owner);
+      } catch {
+        setEnrollmentLock(false);
+      }
+    };
+
+    readStorageLock();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'fitness-fingerprint-device-lock') readStorageLock();
+    };
+    window.addEventListener('storage', onStorage);
+
+    let channel: BroadcastChannel | null = null;
+    if ('BroadcastChannel' in window) {
+      channel = new BroadcastChannel('fitness-fingerprint-device-lock');
+      channel.addEventListener('message', (event: MessageEvent) => applyOwner(event?.data?.owner));
+    }
+
+    const timer = window.setInterval(readStorageLock, 2000);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.clearInterval(timer);
+      channel?.close();
+    };
+  }, []);
+
   useEffect(() => {
     let alive = true;
     const probe = async () => {
@@ -468,10 +538,20 @@ export default function CustomerCheckInPage() {
           </>
           ) : <p className="customer-kiosk__hint">พร้อมรับ QR หรือวางนิ้วบนเครื่องอ่าน<br />ระบบจะเช็กอินอัตโนมัติ ไม่ต้องกดปุ่ม</p>}
       </section>
+      <aside className="customer-kiosk__register-qr" aria-label="QR ลงทะเบียนหรือเข้าใช้งาน">
+        <div className="customer-kiosk__register-qr-code">
+          <img src="/line-login-qr.jpg" alt="QR ลงทะเบียนหรือเข้าใช้งาน" width={280} height={280} />
+        </div>
+        <div className="customer-kiosk__register-qr-copy">
+          <strong>ลงทะเบียน/เข้าใช้งาน</strong>
+          <small>สแกนด้วย LINE</small>
+        </div>
+      </aside>
+
       <footer className="customer-kiosk__footer">
         <div className="customer-kiosk__status-list">
           <span className={`customer-kiosk__status-item ${fingerprintOnline ? 'is-online' : 'is-offline'}`}>
-            <span className="customer-kiosk__status-dot" /> เครื่องอ่านลายนิ้วมือ {fingerprintOnline ? (fingerprintHasTemplates ? 'พร้อม' : 'พร้อม (ยังไม่มีลายนิ้วในระบบ)') : 'ไม่พร้อม'}
+            <span className="customer-kiosk__status-dot" /> เครื่องอ่านลายนิ้วมือ {enrollmentLock ? 'พักชั่วคราว (กำลังลงทะเบียน)' : fingerprintOnline ? (fingerprintHasTemplates ? 'พร้อม' : 'พร้อม (ยังไม่มีลายนิ้วในระบบ)') : 'ไม่พร้อม'}
           </span>
           <span className={`customer-kiosk__status-item ${qrOnline ? 'is-online' : 'is-offline'}`}>
             <span className="customer-kiosk__status-dot" /> เครื่องอ่าน QR Code {qrOnline ? 'พร้อม' : 'ไม่พร้อม'}

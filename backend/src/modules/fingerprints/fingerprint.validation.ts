@@ -65,10 +65,36 @@ export function parseFingerprintMockScanBody(raw: Record<string, unknown>): Pars
   return { value: { fingerprintToken, ...(remark ? { remark } : {}) }, errors: [] };
 }
 
+const allowedFingerSlots = new Set(['นิ้วที่ 1', 'นิ้วที่ 2', 'นิ้วที่ 3']);
+const legacyFingerNameMap: Record<string, string> = {
+  'Right Thumb': 'นิ้วที่ 1',
+  'Right Index': 'นิ้วที่ 2',
+  'Right Middle': 'นิ้วที่ 3',
+  'Right Ring': 'นิ้วที่ 1',
+  'Right Little': 'นิ้วที่ 2',
+  'Left Thumb': 'นิ้วที่ 1',
+  'Left Index': 'นิ้วที่ 2',
+  'Left Middle': 'นิ้วที่ 3',
+  'Left Ring': 'นิ้วที่ 1',
+  'Left Little': 'นิ้วที่ 2',
+};
+
+function normalizeFingerName(value: string): string {
+  const mapped = legacyFingerNameMap[value] ?? value;
+  if (allowedFingerSlots.has(mapped)) return mapped;
+  const match = mapped.match(/(\d+)/);
+  if (match) {
+    const slot = Number(match[1]);
+    if (slot >= 1 && slot <= 3) return `นิ้วที่ ${slot}`;
+  }
+  return 'นิ้วที่ 1';
+}
+
 export function parseFingerprintEnrollmentBody(raw: Record<string, unknown>): ParsedFingerprintEnrollmentBody {
   const errors: ValidationErrorDetail[] = [];
   const memberId = parseText(raw.memberId);
-  const fingerName = parseText(raw.fingerName);
+  const rawFingerName = parseText(raw.fingerName);
+  const fingerName = rawFingerName ? normalizeFingerName(rawFingerName) : undefined;
   const capture = parseCapture(raw.capture);
 
   if (!memberId) {

@@ -264,12 +264,12 @@ export function CheckInPage() {
               <div className="mt-6 grid gap-3 sm:grid-cols-2">
                 <DetailBox label="แพ็กเกจ" value={current.packageName ?? 'ไม่มีแพ็กเกจ'} />
                 <DetailBox
-                  label="เหลือสิทธิ์"
+                  label="เหลือวันใช้งาน"
                   value={
                     currentUnlimited
                       ? 'ไม่จำกัด'
                       : currentRemaining !== null
-                        ? `${currentRemaining} ครั้ง`
+                        ? `${currentRemaining} วัน`
                         : '—'
                   }
                 />

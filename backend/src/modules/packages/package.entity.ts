@@ -45,7 +45,7 @@ export function mapRowToPackage(row: PackageRow): PackageListItem {
 
 export function mapPackageInputToInsertValues(input: CreatePackageInput): Array<string | number | null> {
   return [
-    input.packageCode,
+    input.packageCode ?? '',
     input.packageName,
     input.price,
     input.durationDays,

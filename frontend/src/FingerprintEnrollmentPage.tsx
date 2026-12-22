@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { getAuthToken, clearAuthToken } from './api';
 import {
@@ -44,6 +44,22 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return payload as T;
+}
+
+const DEVICE_LOCK_KEY = 'fitness-fingerprint-device-lock';
+const deviceLockChannel =
+  typeof window !== 'undefined' && 'BroadcastChannel' in window
+    ? new BroadcastChannel('fitness-fingerprint-device-lock')
+    : null;
+
+function announceDeviceLock(owner: 'enrollment' | 'released') {
+  try {
+    if (owner === 'released') window.localStorage.removeItem(DEVICE_LOCK_KEY);
+    else window.localStorage.setItem(DEVICE_LOCK_KEY, JSON.stringify({ owner, at: Date.now() }));
+  } catch {
+    // ignore storage failures
+  }
+  deviceLockChannel?.postMessage({ type: 'fingerprint-device-lock', owner, at: Date.now() });
 }
 
 /** Capture/progress: local ZK9500 bridge on Windows first, else API host. */
@@ -109,16 +125,9 @@ type ListEnrollmentsResponse = { data: EnrollmentRecord[] };
 type EnrollResponse = { data: EnrollmentRecord };
 
 const fingerOptions = [
-  'Right Thumb',
-  'Right Index',
-  'Right Middle',
-  'Right Ring',
-  'Right Little',
-  'Left Thumb',
-  'Left Index',
-  'Left Middle',
-  'Left Ring',
-  'Left Little',
+  'นิ้วที่ 1',
+  'นิ้วที่ 2',
+  'นิ้วที่ 3',
 ] as const;
 
 function formatDateTime(value: string): string {
@@ -213,6 +222,7 @@ export function FingerprintEnrollmentPage() {
   const [members, setMembers] = useState<MemberOption[]>([]);
   const [selectedMemberId, setSelectedMemberId] = useState('');
   const [selectedFinger, setSelectedFinger] = useState<(typeof fingerOptions)[number]>(fingerOptions[0]);
+  const activeFingerRef = useRef<(typeof fingerOptions)[number]>(fingerOptions[0]);
   const [requiredScanCount, setRequiredScanCount] = useState<number>(defaultRequiredScanCount);
   const [enrollmentStep, setEnrollmentStep] = useState<'info' | 'scan'>('info');
   const [enrollments, setEnrollments] = useState<EnrollmentRecord[]>([]);
@@ -225,6 +235,12 @@ export function FingerprintEnrollmentPage() {
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    return () => {
+      announceDeviceLock('released');
+    };
+  }, []);
 
   const selectedMember = useMemo(
     () => members.find((member) => member.id === selectedMemberId) ?? null,
@@ -323,13 +339,9 @@ export function FingerprintEnrollmentPage() {
     setMessage('');
     setError('');
     setRequiredScanCount(defaultRequiredScanCount);
-    // ถ้าเข้ามาจากปุ่มในหน้ารายการสมาชิก (?memberId=...) ให้เปิดโหมดสแกนทันที
-    if (requestedMemberId && selectedMemberId === requestedMemberId) {
-      setEnrollmentStep('scan');
-      return;
-    }
     setEnrollmentStep('info');
-  }, [selectedMemberId, selectedFinger, requestedMemberId]);
+    announceDeviceLock('released');
+  }, [selectedMemberId, requestedMemberId]);
 
   useEffect(() => {
     if (!error && !message) return;
@@ -372,10 +384,12 @@ export function FingerprintEnrollmentPage() {
       return;
     }
 
+    activeFingerRef.current = selectedFinger;
     setError('');
     setMessage('');
     setLatestRecord(null);
     setScanSamples([]);
+    announceDeviceLock('enrollment');
     setEnrollmentStep('scan');
   }
 
@@ -384,6 +398,7 @@ export function FingerprintEnrollmentPage() {
     setScanSamples([]);
     setMessage('');
     setError('');
+    announceDeviceLock('released');
   }
 
   async function handleEnroll(samples: LiveFingerprintCapture[] = scanSamples) {
@@ -420,7 +435,7 @@ export function FingerprintEnrollmentPage() {
         method: 'POST',
         body: JSON.stringify({
           memberId: selectedMemberId,
-          fingerName: selectedFinger,
+          fingerName: activeFingerRef.current || selectedFinger,
           capture: {
             ...capturePayload,
             ...(duplicateMatch ? { identifiedMemberId: duplicateMatch.identifiedMemberId, matchScore: duplicateMatch.matchScore } : {}),
@@ -431,6 +446,7 @@ export function FingerprintEnrollmentPage() {
       setLatestRecord(response.data);
       setScanSamples([]);
       setEnrollmentStep('info');
+      announceDeviceLock('released');
       setMessage(`ลงทะเบียนสำเร็จ: ${response.data.memberName} · ${response.data.fingerName}`);
       const refreshed = await apiRequest<ListEnrollmentsResponse>(`/fingerprints/enrollments?memberId=${encodeURIComponent(selectedMemberId)}`);
       setEnrollments(refreshed.data);
@@ -455,7 +471,7 @@ export function FingerprintEnrollmentPage() {
     setScanLoading(true);
     setLiveProgressCount(0);
     setError('');
-    setMessage('กำลังเปิดเครื่องสแกนและเก็บลายนิ้วมือ 4 ครั้งต่อเนื่องค่ะ...');
+    setMessage(`กำลังลงทะเบียน ${activeFingerRef.current} — วางนิ้วต่อเนื่อง ${requiredScanCount} ครั้งค่ะ...`);
 
     try {
       const response = await deviceRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
@@ -480,6 +496,7 @@ export function FingerprintEnrollmentPage() {
     setMessage('');
     setError('');
     setEnrollmentStep('info');
+    announceDeviceLock('released');
   }
 
   async function handleDelete(enrollmentId: number) {
@@ -566,8 +583,9 @@ export function FingerprintEnrollmentPage() {
                 <span className="mb-2 block text-sm font-medium text-slate-300">เลือกนิ้ว</span>
                 <select
                   value={selectedFinger}
+                  disabled={enrollmentStep === 'scan' || scanLoading || submitting}
                   onChange={(event) => setSelectedFinger(event.target.value as (typeof fingerOptions)[number])}
-                  className="w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white outline-none transition focus:border-cyan-400"
+                  className="w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white outline-none transition focus:border-cyan-400 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {fingerOptions.map((finger) => (
                     <option key={finger} value={finger}>

@@ -23,6 +23,7 @@ const PUBLIC_API_RULES: Array<{ method: string; pattern: RegExp }> = [
   { method: 'GET', pattern: /^\/fingerprints\/device\/identify-templates\/?$/ },
   { method: 'GET', pattern: /^\/scanner-events\/stream\/?$/ },
   { method: 'POST', pattern: /^\/scanner-events\/?$/ },
+  { method: 'POST', pattern: /^\/scanner-events\/fingerprint\/?$/ },
   { method: 'GET', pattern: /^\/kiosk\/members\/[^/]+\/card\/?$/ },
 ];
 

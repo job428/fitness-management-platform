@@ -18,6 +18,7 @@ export interface MemberRow extends RowDataPacket {
   status: 'Active' | 'Paused' | 'Expired' | 'Deleted';
   last_check_in: string | null;
   active_package_name?: string | null;
+  fingerprint_count?: number | null;
   expired_at: Date | string | null;
   is_deleted: number | boolean;
   created_at: Date | string;
@@ -50,8 +51,10 @@ export function getMembershipDurationMonths(membership: CreateMemberInput['membe
     case 'Silver 6M':
       return 6;
     case 'Gold 12M':
-      return 12;
     case 'Platinum 12M':
+      return 12;
+    default:
+      // Real expiry comes from membership_packages assignment; keep a safe placeholder.
       return 12;
   }
 }
@@ -100,6 +103,8 @@ export function mapRowToMember(row: MemberRow): MemberListItem {
     status: row.status,
     lastCheckIn: row.last_check_in ?? 'Never',
     packageName: row.active_package_name ?? null,
+    fingerprintCount: Number(row.fingerprint_count ?? 0),
+    hasFingerprint: Number(row.fingerprint_count ?? 0) > 0,
     expiredAt: row.expired_at ? toDateOnly(row.expired_at) : toDateOnly(row.start_date),
     isDeleted: boolFromDb(row.is_deleted),
     fullName: `${row.first_name} ${row.last_name}`.trim(),

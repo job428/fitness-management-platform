@@ -118,17 +118,19 @@ export class CheckInService {
   }
 
   async preview(memberId: string): Promise<CheckInPreviewResult> {
-    const [member, currentMembership, recentCheckIns] = await Promise.all([
+    const todayKey = bangkokDateKey(new Date());
+    const [member, currentMembership, recentCheckIns, alreadyCheckedInToday] = await Promise.all([
       this.memberService.getMemberById(memberId),
       this.membershipService.getCurrentMembership(memberId),
       this.checkInRepository.findRecentByMemberId(memberId, 5),
+      this.checkInRepository.hasCheckInOnBangkokDay(memberId, todayKey),
     ]);
 
     if (!member) {
       throw new CheckInError(404, 'MEMBER_NOT_FOUND', 'Member not found');
     }
 
-    const eligibility = this.evaluateEligibility(member, currentMembership);
+    const eligibility = this.evaluateEligibility(member, currentMembership, alreadyCheckedInToday);
 
     return {
       member: mapMemberSummary(member)!,
@@ -139,6 +141,8 @@ export class CheckInService {
   }
 
   async checkIn(input: CreateCheckInInput): Promise<{ record: CheckInRecord; preview: CheckInPreviewResult }> {
+    const todayKey = bangkokDateKey(new Date());
+    const alreadyCheckedInToday = await this.checkInRepository.hasCheckInOnBangkokDay(input.memberId, todayKey);
     const preview = await this.preview(input.memberId);
 
     if (!preview.eligibility.canCheckIn) {
@@ -147,7 +151,13 @@ export class CheckInService {
 
     const checkedInAt = bangkokDateTime();
     const membership = preview.currentMembership;
-    const remainingVisitsAfter = null;
+    let remainingVisitsAfter = membership?.remainingVisits ?? null;
+
+    // นับเป็นวันใช้งาน: สแกนวันแรกของวันนั้นหัก 1 วัน, สแกนซ้ำวันเดียวกันไม่หักซ้ำ
+    if (membership && membership.remainingVisits != null && !alreadyCheckedInToday) {
+      remainingVisitsAfter = Math.max(membership.remainingVisits - 1, 0);
+      await this.membershipRepository.updateRemainingVisits(membership.id, remainingVisitsAfter);
+    }
 
     await this.memberRepository.updateLastCheckIn(input.memberId, checkedInAt);
 
@@ -184,6 +194,7 @@ export class CheckInService {
   private evaluateEligibility(
     member: NonNullable<Awaited<ReturnType<MemberService['getMemberById']>>>,
     currentMembership: Awaited<ReturnType<MembershipService['getCurrentMembership']>>,
+    alreadyCheckedInToday: boolean,
   ): CheckInEligibility {
     if (member.status === 'Deleted') {
       return { canCheckIn: false, reason: 'สมาชิกถูกลบออกจากระบบ', remainingVisitsAfter: null };
@@ -208,10 +219,26 @@ export class CheckInService {
       return { canCheckIn: false, reason: 'แพ็กเกจสมาชิกหมดอายุแล้ว', remainingVisitsAfter: null };
     }
 
+    const remainingVisits = currentMembership.remainingVisits;
+    if (remainingVisits != null && remainingVisits <= 0 && !alreadyCheckedInToday) {
+      return {
+        canCheckIn: false,
+        reason: 'ใช้ครบจำนวนวันใช้งานของแพ็กเกจแล้ว',
+        remainingVisitsAfter: 0,
+      };
+    }
+
+    const remainingVisitsAfter =
+      remainingVisits == null
+        ? null
+        : alreadyCheckedInToday
+          ? remainingVisits
+          : Math.max(remainingVisits - 1, 0);
+
     return {
       canCheckIn: true,
       reason: null,
-      remainingVisitsAfter: null,
+      remainingVisitsAfter,
     };
   }
 }

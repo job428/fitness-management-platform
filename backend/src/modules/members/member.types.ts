@@ -1,6 +1,6 @@
 export type MemberStatus = 'Active' | 'Paused' | 'Expired' | 'Deleted';
 export type MemberGender = 'Male' | 'Female' | 'Other';
-export type MembershipType = 'Starter 3M' | 'Silver 6M' | 'Gold 12M' | 'Platinum 12M';
+export type MembershipType = string;
 
 export type MemberSortBy = 'createdAt' | 'fullName' | 'memberCode';
 export type SortOrder = 'asc' | 'desc';
@@ -34,6 +34,8 @@ export interface MemberListItem {
   status: MemberStatus;
   lastCheckIn: string;
   packageName?: string | null;
+  fingerprintCount?: number;
+  hasFingerprint?: boolean;
   expiredAt: string;
   isDeleted: boolean;
   fullName: string;
