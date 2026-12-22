@@ -145,10 +145,15 @@ internal sealed class PocHostForm : Form
             TurnOnGreenLight();
             WriteLine($"INFO|step=3|action={(_enrollMode ? "enroll" : "capture")}|count={enrollCount}|state=waiting-for-finger");
             WriteLine($"PROMPT|Place one finger on the ZK9500 {_enrollMode switch { true => "for enrollment", false => "now" }}");
-            // Short ready chirp so staff know the sensor is live.
-            BeepDevice(pulseMs: 25);
-            try { Console.Beep(1200, 35); } catch { /* best-effort */ }
-            WriteLine("INFO|step=beep|reason=ready");
+            // Do NOT ready-beep here: /customer-checkin loops scan every few seconds.
+            // Beeping on every restart makes the device "fire itself" while idle.
+            // Optional: set ZK9500_READY_BEEP=1 for a one-shot enrollment PC only.
+            if (Environment.GetEnvironmentVariable("ZK9500_READY_BEEP") == "1")
+            {
+                BeepDevice(pulseMs: 25);
+                try { Console.Beep(1200, 35); } catch { /* best-effort */ }
+                WriteLine("INFO|step=beep|reason=ready");
+            }
             _timeoutTimer.Start();
         }
         catch (Exception ex)
