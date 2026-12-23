@@ -286,10 +286,22 @@ async function captureOnce({ timeoutMs = 95000, enrollCount = 1, templates = [] 
         return;
       }
       const payload = parseKeyValuePayload(resultLine);
-      const identifyLine = [...stdoutLines]
-        .reverse()
-        .find((l) => stripConsolePrefix(l).includes('RESULT|status=ok|step=identify'));
-      const identifyPayload = identifyLine ? parseKeyValuePayload(identifyLine) : {};
+      // Prefer the strongest positive identify hit (fid != -1), not merely the last line.
+      // BeginEnroll emits identify on every sample; a later -1 must not wipe an earlier match.
+      let identifyPayload = {};
+      let bestIdentifyScore = -1;
+      for (const line of stdoutLines) {
+        const plain = stripConsolePrefix(line);
+        if (!plain.includes('RESULT|status=ok|step=identify')) continue;
+        const parsed = parseKeyValuePayload(line);
+        const fid = parsed.fid;
+        if (!fid || fid === '-1') continue;
+        const score = Number(parsed.score ?? 0);
+        if (score >= bestIdentifyScore) {
+          bestIdentifyScore = score;
+          identifyPayload = parsed;
+        }
+      }
       if (payload.status !== 'ok') {
         const err = new Error(payload.message || 'สแกนลายนิ้วมือไม่สำเร็จ');
         err.code = payload.code || 'FINGERPRINT_CAPTURE_FAILED';

@@ -259,6 +259,18 @@ internal sealed class PocHostForm : Form
             FinishAndClose();
             return;
         }
+
+        // Final merged enroll template must be checked against existing members.
+        // Intermediate OnCapture identifies are unreliable in BeginEnroll mode.
+        if (_fpCacheHandle != 0)
+        {
+            var score = 3;
+            var processed = 0;
+            object identifyTemplate = e.aTemplate ?? (object?)template10 ?? string.Empty;
+            var identifiedId = _sensor.IdentificationInFPCacheDB(_fpCacheHandle, identifyTemplate, ref score, ref processed);
+            WriteLine($"RESULT|status=ok|step=identify|fid={identifiedId}|score={score}|processed={processed}|source=enroll-final");
+        }
+
         WriteCaptureResult(template10, template10?.Length ?? 0, enrollmentImagePath, template10);
         _timeoutTimer.Stop();
         TurnOffGreenLight();

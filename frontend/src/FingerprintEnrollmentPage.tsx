@@ -8,8 +8,9 @@ import {
 } from './fingerprintDevice';
 
 const apiBaseUrl = getApiBaseUrl();
-const scanCountOptions = [4] as const;
-const defaultRequiredScanCount = 4;
+// Use 1 capture (BeginCapture path) so ZK identify-against-existing works.
+// Multi-sample BeginEnroll identify is unreliable on current PoC builds.
+const defaultRequiredScanCount = 1;
 
 class ApiRequestError extends Error {
   constructor(
@@ -438,18 +439,21 @@ export function FingerprintEnrollmentPage() {
     }
 
     const selectedFingerName = activeFingerRef.current || selectedFinger;
+    const matchedMemberId = capture.identifiedMemberId || null;
+    const hasIdentifyHit = Boolean(matchedMemberId) || (capture.identifiedEnrollmentId != null && capture.identifiedEnrollmentId > 0);
     // Any SDK identify hit counts as duplicate (do not require high score threshold).
-    if (capture.identifiedMemberId && capture.identifiedMemberId !== selectedMemberId) {
+    if (hasIdentifyHit && matchedMemberId && matchedMemberId !== selectedMemberId) {
       const who = capture.identifiedMemberName
         ? `${capture.identifiedMemberName}${capture.identifiedMemberCode ? ` (${capture.identifiedMemberCode})` : ''}${capture.identifiedFingerName ? ` · ${capture.identifiedFingerName}` : ''}`
-        : capture.identifiedMemberId;
+        : matchedMemberId;
       setError(`ลายนิ้วมือนี้มีในระบบแล้ว — ลงทะเบียนกับ ${who}`);
       setEnrollmentStep('info');
       announceDeviceLock('released');
       return;
     }
     if (
-      capture.identifiedMemberId === selectedMemberId &&
+      hasIdentifyHit &&
+      matchedMemberId === selectedMemberId &&
       capture.identifiedFingerName &&
       capture.identifiedFingerName !== selectedFingerName
     ) {
@@ -507,7 +511,7 @@ export function FingerprintEnrollmentPage() {
     setScanLoading(true);
     setLiveProgressCount(0);
     setError('');
-    setMessage(`กำลังลงทะเบียน ${activeFingerRef.current} — วางนิ้วต่อเนื่อง ${requiredScanCount} ครั้งค่ะ...`);
+    setMessage(`กำลังลงทะเบียน ${activeFingerRef.current} — วางนิ้วบนเครื่องสแกน 1 ครั้งค่ะ...`);
 
     try {
       // Load existing templates so local bridge can identify duplicates during enroll.
@@ -519,11 +523,13 @@ export function FingerprintEnrollmentPage() {
         templates = [];
       }
 
+      // Force enrollCount=1 (BeginCapture). Multi-sample BeginEnroll identify is unreliable
+      // on current Zk9500Poc builds, which allowed the same finger on two members.
       const response = await deviceRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
         method: 'POST',
         body: JSON.stringify({
           timeoutMs: 90000,
-          enrollCount: requiredScanCount,
+          enrollCount: 1,
           templates: templates.map((item) => ({
             id: item.id,
             memberId: item.memberId,
@@ -552,7 +558,7 @@ export function FingerprintEnrollmentPage() {
 
       setScanSamples([captured]);
       playTone('success');
-      setMessage(`เก็บลายนิ้วมือครบ ${requiredScanCount} ครั้งแล้ว กำลังบันทึกลงระบบ...`);
+      setMessage('เก็บลายนิ้วมือแล้ว กำลังตรวจซ้ำและบันทึกลงระบบ...');
       await handleEnroll([captured]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ไม่สามารถจับภาพลายนิ้วมือได้');
@@ -628,7 +634,7 @@ export function FingerprintEnrollmentPage() {
             <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <h2 className="text-xl font-semibold text-white">กรอบข้อมูลเบื้องต้น</h2>
-                <p className="mt-1 text-sm text-slate-300">เลือกสมาชิก เลือกนิ้ว และกำหนดจำนวนรอบสแกนก่อนเข้าโมเดอ</p>
+                <p className="mt-1 text-sm text-slate-300">เลือกสมาชิกและนิ้ว แล้วสแกน 1 ครั้ง — ระบบจะกันลายนิ้วซ้ำอัตโนมัติ</p>
               </div>
               <div className="text-xs text-slate-400">{loadingMembers ? 'กำลังโหลดสมาชิก...' : `${members.length} สมาชิก`}</div>
             </div>
@@ -666,20 +672,9 @@ export function FingerprintEnrollmentPage() {
                 </select>
               </label>
 
-              <label className="block md:col-span-2">
-                <span className="mb-2 block text-sm font-medium text-slate-300">จำนวนรอบสแกน (5–10 ครั้ง)</span>
-                <select
-                  value={requiredScanCount}
-                  onChange={(event) => setRequiredScanCount(Number(event.target.value))}
-                  className="w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white outline-none transition focus:border-cyan-400"
-                >
-                  {scanCountOptions.map((count) => (
-                    <option key={count} value={count}>
-                      {count} ครั้ง
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="md:col-span-2 rounded-2xl border border-cyan-400/20 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-100">
+                ระบบจะสแกน 1 ครั้งแล้วเช็คทันทีว่าลายนิ้วนี้มีในระบบแล้วหรือยัง ถ้าซ้ำกับสมาชิกคนอื่นจะไม่ให้บันทึก
+              </div>
             </div>
 
             <div className="mt-6 rounded-[1.75rem] border border-white/10 bg-white/5 p-4">
@@ -799,7 +794,7 @@ export function FingerprintEnrollmentPage() {
             <div className="flex flex-col gap-4 border-b border-white/10 px-6 py-5 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <p className="text-xs uppercase tracking-[0.35em] text-cyan-300">Fingerprint Scan Modal</p>
-                <h2 className="mt-2 text-2xl font-semibold text-white">กรุณาวางนิ้วต่อเนื่อง {requiredScanCount} ครั้ง</h2>
+                <h2 className="mt-2 text-2xl font-semibold text-white">กรุณาวางนิ้วบนเครื่องสแกน 1 ครั้ง</h2>
                 <p className="mt-2 text-sm text-slate-300">เหมือน flow บน iPhone: วางนิ้ว → ยกออก → วางใหม่ จนครบ แล้วระบบจะบันทึกให้เองค่ะ</p>
               </div>
               <button
@@ -897,7 +892,7 @@ export function FingerprintEnrollmentPage() {
                 <div className="rounded-[2rem] border border-white/10 bg-white/5 p-5">
                   <h3 className="text-lg font-semibold text-white">คำแนะนำ</h3>
                   <ul className="mt-3 space-y-2 text-sm leading-6 text-slate-300">
-                    <li>• วางนิ้วเดิมซ้ำตามจำนวนรอบที่เลือก</li>
+                    <li>• วางนิ้ว 1 ครั้ง ระบบจะเช็คว่าซ้ำกับสมาชิกอื่นหรือไม่</li>
                     <li>• ยกนิ้วออกก่อนแตะรอบถัดไป</li>
                     <li>• ครบรอบแล้วระบบจะบันทึกให้เองอัตโนมัติ</li>
                   </ul>
