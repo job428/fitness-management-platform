@@ -841,7 +841,6 @@ export function FingerprintEnrollmentPage() {
               <div>
                 <p className="text-xs uppercase tracking-[0.35em] text-cyan-300">Fingerprint Scan Modal</p>
                 <h2 className="mt-2 text-2xl font-semibold text-white">กรุณาวางนิ้วต่อเนื่อง {requiredScanCount} ครั้ง</h2>
-                <p className="mt-2 text-sm text-slate-300">เหมือน flow บน iPhone: วางนิ้ว → ยกออก → วางใหม่ จนครบ แล้วระบบจะบันทึกให้เองค่ะ</p>
               </div>
               <button
                 type="button"
