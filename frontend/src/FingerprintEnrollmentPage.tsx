@@ -526,7 +526,7 @@ export function FingerprintEnrollmentPage() {
       const response = await deviceRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
         method: 'POST',
         body: JSON.stringify({
-          timeoutMs: 90000,
+          timeoutMs: 150000,
           enrollCount: requiredScanCount,
           templates: templates.map((item) => ({
             id: item.id,

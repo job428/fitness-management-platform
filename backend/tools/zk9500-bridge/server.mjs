@@ -422,12 +422,60 @@ async function handleCapture(req, res, origin, body) {
         templates = [];
       }
     }
-    // Enrollment should preempt a waiting kiosk identify-scan that holds the device.
-    const captured = await withLock(() => captureOnce({ timeoutMs, enrollCount, templates }), { preempt: true });
+    // Multi-sample enroll: do N separate BeginCapture passes (enrollCount=1).
+    // Current Zk9500Poc BeginEnroll path does not reliably identify duplicates;
+    // BeginCapture does (same path as check-in). Keep best quality + best identify.
+    const captured = await withLock(async () => {
+      if (enrollCount <= 1) {
+        return captureOnce({ timeoutMs, enrollCount: 1, templates });
+      }
+
+      const perTryTimeout = Math.max(15000, Math.floor(timeoutMs / enrollCount));
+      let best = null;
+      let bestQuality = -1;
+      let bestIdentifyFid = null;
+      let bestIdentifyScore = -1;
+
+      setProgress({ active: true, completed: 0, total: enrollCount, status: 'waiting-for-finger' });
+      for (let i = 0; i < enrollCount; i += 1) {
+        log(`capture multi-sample ${i + 1}/${enrollCount}`);
+        const sample = await captureOnce({ timeoutMs: perTryTimeout, enrollCount: 1, templates });
+        const quality = Number(sample.quality ?? 0);
+        if (!best || quality >= bestQuality) {
+          best = sample;
+          bestQuality = quality;
+        }
+        const fid = sample.identifiedMemberId;
+        const score = Number(sample.matchScore ?? 0);
+        if (fid && fid !== '-1' && score >= bestIdentifyScore) {
+          bestIdentifyFid = fid;
+          bestIdentifyScore = score;
+        }
+        setProgress({
+          active: true,
+          completed: i + 1,
+          total: enrollCount,
+          status: i + 1 >= enrollCount ? 'completed' : 'finger-captured',
+        });
+      }
+
+      if (!best) {
+        const err = new Error('ไม่สามารถเก็บลายนิ้วมือได้');
+        err.code = 'FINGERPRINT_CAPTURE_FAILED';
+        err.statusCode = 500;
+        throw err;
+      }
+
+      return {
+        ...best,
+        identifiedMemberId: bestIdentifyFid ?? best.identifiedMemberId ?? null,
+        matchScore: bestIdentifyFid != null ? bestIdentifyScore : best.matchScore ?? null,
+      };
+    }, { preempt: true });
 
     let identifyFid = captured.identifiedMemberId;
     let identifyScore = captured.matchScore;
-    // After 4-sample enroll, if live identify missed, probe the final merged template offline.
+    // Fallback: probe final template offline if live identify missed (needs newer PoC).
     if ((!identifyFid || identifyFid === '-1') && captured.templateData && templates.length > 0) {
       try {
         const probed = await withLock(() => identifyCapturedTemplateOnly(captured.templateData, templates), { preempt: true });
