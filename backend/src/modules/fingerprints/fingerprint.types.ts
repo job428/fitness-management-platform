@@ -36,6 +36,7 @@ export interface FingerprintCaptureInput {
   imagePath: string;
   templateData: string;
   identifiedMemberId?: string | null;
+  identifiedEnrollmentId?: number | null;
   matchScore?: number | null;
 }
 

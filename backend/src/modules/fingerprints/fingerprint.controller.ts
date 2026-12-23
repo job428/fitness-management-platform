@@ -322,11 +322,18 @@ export class FingerprintController {
       }
 
       const allEnrollments = await this.service.listEnrollments();
-      const data: Array<{ id: number; memberId: string; templateData: string }> = [];
+      const data: Array<{ id: number; memberId: string; memberCode: string; memberName: string; fingerName: string; templateData: string }> = [];
       for (const item of allEnrollments) {
         if (!item.templateData || item.qualityScore < 70) continue;
         if (!(await this.service.memberExists(item.memberId))) continue;
-        data.push({ id: item.id, memberId: item.memberId, templateData: item.templateData });
+        data.push({
+          id: item.id,
+          memberId: item.memberId,
+          memberCode: item.memberCode,
+          memberName: item.memberName,
+          fingerName: item.fingerName,
+          templateData: item.templateData,
+        });
       }
       res.status(200).json({ data });
     } catch (error) {

@@ -95,10 +95,47 @@ export class FingerprintService {
     const existingFinger = await this.fingerprintRepository.findByMemberAndFinger(input.memberId, normalizedFingerName);
 
     const capture = input.capture;
-    if (capture.identifiedMemberId && capture.identifiedMemberId !== input.memberId) {
-      throw new FingerprintError(409, 'FINGERPRINT_ALREADY_REGISTERED', 'ลายนิ้วมือนี้ลงทะเบียนกับสมาชิกคนอื่นแล้ว');
+    // Biometric duplicate check from device identify (fid / memberId).
+    let matchedEnrollment =
+      capture.identifiedEnrollmentId != null
+        ? await this.fingerprintRepository.findById(capture.identifiedEnrollmentId)
+        : null;
+    if (!matchedEnrollment && capture.identifiedMemberId) {
+      // Legacy/bridge may send enrollment id in identifiedMemberId by mistake.
+      const maybeEnrollmentId = Number(capture.identifiedMemberId);
+      if (Number.isInteger(maybeEnrollmentId) && maybeEnrollmentId > 0) {
+        matchedEnrollment = await this.fingerprintRepository.findById(maybeEnrollmentId);
+      }
     }
-    const captureHash = createHash('sha256').update(JSON.stringify(capture)).digest('hex');
+
+    const matchedMemberId = matchedEnrollment?.memberId ?? capture.identifiedMemberId ?? null;
+    if (matchedMemberId && matchedMemberId !== input.memberId) {
+      const who = matchedEnrollment
+        ? `${matchedEnrollment.memberName} (${matchedEnrollment.memberCode}) · ${matchedEnrollment.fingerName}`
+        : matchedMemberId;
+      throw new FingerprintError(
+        409,
+        'FINGERPRINT_ALREADY_REGISTERED',
+        `ลายนิ้วมือนี้มีในระบบแล้ว — ลงทะเบียนกับ ${who}`,
+      );
+    }
+
+    if (matchedEnrollment && matchedEnrollment.memberId === input.memberId && matchedEnrollment.fingerName !== normalizedFingerName) {
+      throw new FingerprintError(
+        409,
+        'FINGERPRINT_ALREADY_REGISTERED',
+        `ลายนิ้วมือนี้ถูกลงทะเบียนเป็น ${matchedEnrollment.fingerName} ของสมาชิกคนนี้อยู่แล้ว`,
+      );
+    }
+
+    const captureHash = createHash('sha256').update(JSON.stringify({
+      provider: capture.provider,
+      capturedAt: capture.capturedAt,
+      templateData: capture.templateData,
+      templateSize: capture.templateSize,
+      templateType: capture.templateType,
+      quality: capture.quality,
+    })).digest('hex');
     const templateToken = `TPL-${member.memberCode}-${normalizedFingerName.replace(/\s+/g, '-').toUpperCase()}-${captureHash.slice(0, 12).toUpperCase()}`;
     const qualityScore = Math.max(0, Math.min(100, Math.round(capture.quality ?? 0)));
 
@@ -122,7 +159,11 @@ export class FingerprintService {
       ? await this.fingerprintRepository.findByTemplateData(capture.templateData)
       : null;
     if (duplicateAcrossMembers && duplicateAcrossMembers.memberId !== input.memberId) {
-      throw new FingerprintError(409, 'FINGERPRINT_ALREADY_REGISTERED', 'ลายนิ้วมือนี้ลงทะเบียนกับสมาชิกคนอื่นแล้ว');
+      throw new FingerprintError(
+        409,
+        'FINGERPRINT_ALREADY_REGISTERED',
+        `ลายนิ้วมือนี้มีในระบบแล้ว — ลงทะเบียนกับ ${duplicateAcrossMembers.memberName} (${duplicateAcrossMembers.memberCode})`,
+      );
     }
 
     return this.fingerprintRepository.create({

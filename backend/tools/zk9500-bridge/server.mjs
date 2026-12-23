@@ -328,9 +328,30 @@ async function handleCapture(req, res, origin, body) {
   try {
     const timeoutMs = Number(body.timeoutMs) > 0 ? Number(body.timeoutMs) : 95000;
     const enrollCount = Number(body.enrollCount) >= 1 && Number(body.enrollCount) <= 10 ? Number(body.enrollCount) : 1;
-    const templates = Array.isArray(body.templates) ? body.templates : [];
+    let templates = Array.isArray(body.templates) ? body.templates : [];
+    // Enrollment must identify against existing templates to block duplicates.
+    if (templates.length === 0) {
+      try {
+        templates = await fetchIdentifyTemplates();
+        log(`capture auto-loaded templates=${templates.length}`);
+      } catch (error) {
+        log(`capture template fetch failed: ${error instanceof Error ? error.message : 'unknown'}`);
+        templates = [];
+      }
+    }
     // Enrollment should preempt a waiting kiosk identify-scan that holds the device.
-    const data = await withLock(() => captureOnce({ timeoutMs, enrollCount, templates }), { preempt: true });
+    const captured = await withLock(() => captureOnce({ timeoutMs, enrollCount, templates }), { preempt: true });
+    const matched = captured.identifiedMemberId
+      ? templates.find((t) => String(t.id) === String(captured.identifiedMemberId))
+      : null;
+    const data = {
+      ...captured,
+      identifiedEnrollmentId: matched ? Number(matched.id) : captured.identifiedMemberId ? Number(captured.identifiedMemberId) || null : null,
+      identifiedMemberId: matched?.memberId ?? null,
+      identifiedMemberCode: matched?.memberCode ?? null,
+      identifiedMemberName: matched?.memberName ?? null,
+      identifiedFingerName: matched?.fingerName ?? null,
+    };
     sendJson(res, 200, { data }, origin, req);
   } catch (error) {
     setProgress({ active: false, status: 'error' });

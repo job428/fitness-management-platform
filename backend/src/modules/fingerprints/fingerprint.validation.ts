@@ -43,10 +43,26 @@ function parseCapture(raw: unknown): FingerprintCaptureInput | null {
   const quality = parseNumber(data.quality);
   const templateSize = parseNumber(data.templateSize);
   const identifiedMemberId = parseText(data.identifiedMemberId);
+  const identifiedEnrollmentIdRaw = parseNumber(data.identifiedEnrollmentId);
+  const identifiedEnrollmentId =
+    identifiedEnrollmentIdRaw != null && Number.isInteger(identifiedEnrollmentIdRaw) && identifiedEnrollmentIdRaw > 0
+      ? identifiedEnrollmentIdRaw
+      : null;
   const matchScore = parseNumber(data.matchScore);
 
   if (!provider || !capturedAt || !templateType || !imagePath || !templateData || templateSize == null) return null;
-  return { provider, capturedAt, quality, templateSize, templateType, imagePath, templateData, identifiedMemberId: identifiedMemberId ?? null, matchScore };
+  return {
+    provider,
+    capturedAt,
+    quality,
+    templateSize,
+    templateType,
+    imagePath,
+    templateData,
+    identifiedMemberId: identifiedMemberId ?? null,
+    identifiedEnrollmentId,
+    matchScore,
+  };
 }
 
 export function parseFingerprintMockScanBody(raw: Record<string, unknown>): ParsedFingerprintMockScanBody {
