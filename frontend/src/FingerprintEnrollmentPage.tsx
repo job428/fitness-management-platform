@@ -576,10 +576,11 @@ export function FingerprintEnrollmentPage() {
           templates: templatePayload,
         }),
       });
-      let enrolled = mapIdentifyMetadata(enrollResponse.data, templates);
+      const enrolled = mapIdentifyMetadata(enrollResponse.data, templates);
       setLiveProgressCount(requiredScanCount);
 
-      let duplicateError = getDuplicateError(enrolled, selectedMemberId, selectedFingerName);
+      // iPhone-like: after place/lift x4, save immediately (no extra verify press).
+      const duplicateError = getDuplicateError(enrolled, selectedMemberId, selectedFingerName);
       if (duplicateError) {
         playTone('error');
         setError(duplicateError);
@@ -588,42 +589,9 @@ export function FingerprintEnrollmentPage() {
         return;
       }
 
-      // 2) Reliable duplicate check: one BeginCapture identify (same path as check-in).
-      // BeginEnroll often misses identify on current PoC; this final press catches duplicates.
-      if (templates.length > 0) {
-        setMessage('ครบ 4 ครั้งแล้ว — วางนิ้วอีก 1 ครั้งเพื่อตรวจว่าซ้ำในระบบหรือไม่');
-        const verifyResponse = await deviceRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
-          method: 'POST',
-          body: JSON.stringify({
-            timeoutMs: 45000,
-            enrollCount: 1,
-            templates: templatePayload,
-          }),
-        });
-        const verified = mapIdentifyMetadata(verifyResponse.data, templates);
-        duplicateError = getDuplicateError(verified, selectedMemberId, selectedFingerName);
-        if (duplicateError) {
-          playTone('error');
-          setError(duplicateError);
-          setEnrollmentStep('info');
-          announceDeviceLock('released');
-          return;
-        }
-        // Keep identify metadata from verify on the enrolled template we will save.
-        enrolled = {
-          ...enrolled,
-          identifiedMemberId: verified.identifiedMemberId ?? enrolled.identifiedMemberId ?? null,
-          identifiedEnrollmentId: verified.identifiedEnrollmentId ?? enrolled.identifiedEnrollmentId ?? null,
-          identifiedMemberCode: verified.identifiedMemberCode ?? enrolled.identifiedMemberCode ?? null,
-          identifiedMemberName: verified.identifiedMemberName ?? enrolled.identifiedMemberName ?? null,
-          identifiedFingerName: verified.identifiedFingerName ?? enrolled.identifiedFingerName ?? null,
-          matchScore: verified.matchScore ?? enrolled.matchScore ?? null,
-        };
-      }
-
       setScanSamples([enrolled]);
       playTone('success');
-      setMessage('ตรวจลายนิ้วซ้ำผ่านแล้ว กำลังบันทึกลงระบบ...');
+      setMessage(`เก็บครบ ${requiredScanCount} ครั้งแล้ว กำลังบันทึกให้อัตโนมัติ...`);
       await handleEnroll([enrolled]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ไม่สามารถจับภาพลายนิ้วมือได้');
@@ -699,7 +667,7 @@ export function FingerprintEnrollmentPage() {
             <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <h2 className="text-xl font-semibold text-white">กรอบข้อมูลเบื้องต้น</h2>
-                <p className="mt-1 text-sm text-slate-300">เลือกสมาชิก เลือกนิ้ว แล้วสแกน 4 ครั้ง — ครบแล้วระบบจะเช็คลายนิ้วซ้ำก่อนบันทึก</p>
+                <p className="mt-1 text-sm text-slate-300">เลือกสมาชิกและนิ้ว แล้ววางนิ้วแบบ iPhone จนครบ 4 ครั้ง ระบบจะบันทึกให้เอง</p>
               </div>
               <div className="text-xs text-slate-400">{loadingMembers ? 'กำลังโหลดสมาชิก...' : `${members.length} สมาชิก`}</div>
             </div>
@@ -751,7 +719,7 @@ export function FingerprintEnrollmentPage() {
                     </option>
                   ))}
                 </select>
-                <p className="mt-2 text-xs text-slate-400">สแกน 4 ครั้งต่อเนื่อง แล้ววางอีก 1 ครั้งเพื่อตรวจลายนิ้วซ้ำก่อนบันทึก</p>
+                <p className="mt-2 text-xs text-slate-400">วางนิ้ว → ยกออก → วางใหม่ ให้ครบ 4 ครั้ง ระบบจะบันทึกให้อัตโนมัติ</p>
               </label>
             </div>
 
@@ -970,7 +938,7 @@ export function FingerprintEnrollmentPage() {
                 <div className="rounded-[2rem] border border-white/10 bg-white/5 p-5">
                   <h3 className="text-lg font-semibold text-white">คำแนะนำ</h3>
                   <ul className="mt-3 space-y-2 text-sm leading-6 text-slate-300">
-                    <li>• วางนิ้วเดิมให้ครบ 4 ครั้ง แล้ววางอีก 1 ครั้งเพื่อตรวจว่าซ้ำในระบบหรือไม่</li>
+                    <li>• วางนิ้ว → ยกออก → วางใหม่ จนครบจำนวนรอบ ระบบจะบันทึกให้อัตโนมัติ</li>
                     <li>• ยกนิ้วออกก่อนแตะรอบถัดไป</li>
                     <li>• ครบรอบแล้วระบบจะบันทึกให้เองอัตโนมัติ</li>
                   </ul>
