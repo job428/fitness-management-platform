@@ -128,6 +128,34 @@ internal sealed class PocHostForm : Form
             WriteLine("RESULT|status=ok|step=initialize-engine|message=Engine initialized");
             WriteLine($"INFO|sensorCount={SafeRead(() => _sensor.SensorCount)}|sensorIndex={SafeRead(() => _sensor.SensorIndex)}|sensorSN={SafeReadString(() => _sensor.SensorSN)}|imageWidth={SafeRead(() => _sensor.ImageWidth)}|imageHeight={SafeRead(() => _sensor.ImageHeight)}|captureImagePath={Escape(GetCaptureImagePath())}");
 
+            // Offline duplicate check: identify a captured template string against cache, no second finger press.
+            var probeTemplatePath = Environment.GetEnvironmentVariable("ZK9500_PROBE_TEMPLATE_PATH");
+            if (!string.IsNullOrWhiteSpace(probeTemplatePath))
+            {
+                if (_fpCacheHandle == 0)
+                {
+                    WriteLine("RESULT|status=fail|step=identify-only|message=No identify template cache loaded");
+                    FinishAndClose();
+                    return;
+                }
+
+                if (!File.Exists(probeTemplatePath))
+                {
+                    WriteLine("RESULT|status=fail|step=identify-only|message=Probe template file not found");
+                    FinishAndClose();
+                    return;
+                }
+
+                var probeTemplate = File.ReadAllText(probeTemplatePath, Encoding.UTF8).Trim();
+                var score = 3;
+                var processed = 0;
+                var identifiedId = _sensor.IdentificationInFPCacheDB(_fpCacheHandle, probeTemplate, ref score, ref processed);
+                WriteLine($"RESULT|status=ok|step=identify|fid={identifiedId}|score={score}|processed={processed}|source=probe-template");
+                WriteLine("RESULT|status=ok|step=identify-only|message=Probe identify finished");
+                FinishAndClose();
+                return;
+            }
+
             WriteLine("INFO|step=2|action=open-device|result=via-init-engine");
             var enrollCount = int.TryParse(Environment.GetEnvironmentVariable("ZK9500_ENROLL_COUNT"), out var configuredCount)
                 ? Math.Clamp(configuredCount, 1, 10)

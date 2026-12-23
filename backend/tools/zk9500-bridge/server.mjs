@@ -336,6 +336,77 @@ async function captureOnce({ timeoutMs = 95000, enrollCount = 1, templates = [] 
   });
 }
 
+async function identifyCapturedTemplateOnly(templateDataB64, templates) {
+  const exe = resolvePocExe();
+  if (!exe || !templateDataB64 || !Array.isArray(templates) || templates.length === 0) return null;
+
+  const runDirectory = await mkdtemp(path.join(os.tmpdir(), 'zk9500-identify-'));
+  const templatesPath = path.join(runDirectory, 'templates.tsv');
+  const probePath = path.join(runDirectory, 'probe.txt');
+  const lines = templates
+    .filter((t) => t && t.templateData)
+    .map((t) => {
+      const id = Number(t.id) || 0;
+      const raw = Buffer.from(String(t.templateData), 'base64').toString('utf8');
+      return `${id}\t${raw}`;
+    });
+  if (lines.length === 0) return null;
+  await writeFile(templatesPath, lines.join('\n'), 'utf8');
+  const probeRaw = Buffer.from(String(templateDataB64), 'base64').toString('utf8');
+  await writeFile(probePath, probeRaw, 'utf8');
+
+  const pocDir = path.dirname(exe);
+  const stdoutLines = [];
+  await new Promise((resolve, reject) => {
+    const child = spawn(exe, [], {
+      cwd: pocDir,
+      windowsHide: true,
+      shell: false,
+      env: {
+        ...process.env,
+        PATH: `${pocDir}${path.delimiter}${process.env.PATH || ''}`,
+        ZK9500_IDENTIFY_TEMPLATES_PATH: templatesPath,
+        ZK9500_PROBE_TEMPLATE_PATH: probePath,
+      },
+    });
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      reject(Object.assign(new Error('identify-only timeout'), { code: 'FINGERPRINT_IDENTIFY_TIMEOUT', statusCode: 504 }));
+    }, 20000);
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      for (const line of chunk.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (trimmed) stdoutLines.push(trimmed);
+      }
+    });
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('close', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+
+  let best = null;
+  let bestScore = -1;
+  for (const line of stdoutLines) {
+    const plain = stripConsolePrefix(line);
+    if (!plain.includes('RESULT|status=ok|step=identify')) continue;
+    const parsed = parseKeyValuePayload(line);
+    if (!parsed.fid || parsed.fid === '-1') continue;
+    const score = Number(parsed.score ?? 0);
+    if (score >= bestScore) {
+      bestScore = score;
+      best = parsed;
+    }
+  }
+  return best;
+}
+
 async function handleCapture(req, res, origin, body) {
   try {
     const timeoutMs = Number(body.timeoutMs) > 0 ? Number(body.timeoutMs) : 95000;
@@ -353,12 +424,30 @@ async function handleCapture(req, res, origin, body) {
     }
     // Enrollment should preempt a waiting kiosk identify-scan that holds the device.
     const captured = await withLock(() => captureOnce({ timeoutMs, enrollCount, templates }), { preempt: true });
-    const matched = captured.identifiedMemberId
-      ? templates.find((t) => String(t.id) === String(captured.identifiedMemberId))
-      : null;
+
+    let identifyFid = captured.identifiedMemberId;
+    let identifyScore = captured.matchScore;
+    // After 4-sample enroll, if live identify missed, probe the final merged template offline.
+    if ((!identifyFid || identifyFid === '-1') && captured.templateData && templates.length > 0) {
+      try {
+        const probed = await withLock(() => identifyCapturedTemplateOnly(captured.templateData, templates), { preempt: true });
+        if (probed?.fid && probed.fid !== '-1') {
+          identifyFid = probed.fid;
+          identifyScore = probed.score ? Number(probed.score) : identifyScore;
+          log(`capture post-identify hit fid=${identifyFid} score=${identifyScore}`);
+        } else {
+          log('capture post-identify no match');
+        }
+      } catch (error) {
+        log(`capture post-identify failed: ${error instanceof Error ? error.message : 'unknown'}`);
+      }
+    }
+
+    const matched = identifyFid ? templates.find((t) => String(t.id) === String(identifyFid)) : null;
     const data = {
       ...captured,
-      identifiedEnrollmentId: matched ? Number(matched.id) : captured.identifiedMemberId ? Number(captured.identifiedMemberId) || null : null,
+      matchScore: identifyScore ?? captured.matchScore ?? null,
+      identifiedEnrollmentId: matched ? Number(matched.id) : identifyFid ? Number(identifyFid) || null : null,
       identifiedMemberId: matched?.memberId ?? null,
       identifiedMemberCode: matched?.memberCode ?? null,
       identifiedMemberName: matched?.memberName ?? null,
