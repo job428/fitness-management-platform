@@ -89,10 +89,20 @@ app.use('/api/v1', createReportRouter());
 app.use('/api/v1', createFinanceRouter());
 
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  const message = error instanceof Error ? error.message : 'Unknown server error';
-  res.status(500).json({
+  const raw = error instanceof Error ? error.message : 'Unknown server error';
+  const mysqlCode = typeof error === 'object' && error && 'code' in error ? String((error as { code?: unknown }).code ?? '') : '';
+  const isDupMembership =
+    mysqlCode === 'ER_DUP_ENTRY' || /Duplicate entry.*uq_member_mem|member_memberships/i.test(raw);
+
+  const message = isDupMembership
+    ? 'ข้อมูลแพ็กเกจสมาชิกขัดแย้งในระบบ — กรุณาลองใหม่หรือติดต่อพนักงาน'
+    : /Duplicate entry/i.test(raw)
+      ? 'ข้อมูลซ้ำในระบบ — กรุณาลองใหม่หรือติดต่อพนักงาน'
+      : raw;
+
+  res.status(isDupMembership ? 409 : 500).json({
     error: {
-      code: 'INTERNAL_SERVER_ERROR',
+      code: isDupMembership ? 'MEMBERSHIP_CONFLICT' : 'INTERNAL_SERVER_ERROR',
       message,
       details: [],
       requestId: 'req_unknown',

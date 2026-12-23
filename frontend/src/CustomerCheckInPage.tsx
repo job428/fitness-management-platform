@@ -256,13 +256,17 @@ export default function CustomerCheckInPage() {
               void playKioskTone('error');
               const isNotRecognized = apiError.code === 'FINGERPRINT_NOT_RECOGNIZED';
               const isCheckInDenied = apiError.code === 'CHECKIN_NOT_ALLOWED';
-              setMessage(
-                isNotRecognized
-                  ? 'ไม่พบลายนิ้วมือในระบบ — ลองวางนิ้วอีกครั้ง'
-                  : isCheckInDenied
-                    ? `ยืนยันตัวตนแล้ว แต่เช็กอินไม่ได้: ${apiError.message}`
-                    : apiError.message || 'สแกนลายนิ้วมือไม่สำเร็จ — ลองใหม่อีกครั้ง',
-              );
+              const isMembershipDbConflict =
+                              /Duplicate entry|uq_member_mem|ER_DUP_ENTRY|member_memberships/i.test(rawMsg);
+                            setMessage(
+                              isNotRecognized
+                                ? 'ไม่พบลายนิ้วมือในระบบ — ลองวางนิ้วอีกครั้ง'
+                                : isCheckInDenied
+                                  ? `ยืนยันตัวตนแล้ว แต่เช็กอินไม่ได้: ${apiError.message}`
+                                  : isMembershipDbConflict
+                                    ? 'แพ็กเกจสมาชิกในระบบขัดแย้ง (หมดอายุซ้ำ) — รออัปเดตเซิร์ฟเวอร์ หรือติดต่อพนักงาน'
+                                    : apiError.message || 'สแกนลายนิ้วมือไม่สำเร็จ — ลองใหม่อีกครั้ง',
+                            );
               markResultShown();
               armResultTimer(4500, clearResult);
             }

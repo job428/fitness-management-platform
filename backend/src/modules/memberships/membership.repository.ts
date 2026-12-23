@@ -54,8 +54,7 @@ export class MembershipRepository {
         KEY idx_member_memberships_package_id (package_id),
         KEY idx_member_memberships_status (status),
         KEY idx_member_memberships_expire_date (expire_date),
-        KEY idx_member_memberships_created_at (created_at),
-        UNIQUE KEY uq_member_memberships_member_active (member_id, status, is_deleted)
+        KEY idx_member_memberships_created_at (created_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
@@ -67,19 +66,102 @@ export class MembershipRepository {
     await this.ensureColumn('created_at', 'TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP');
     await this.ensureColumn('updated_at', 'TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP');
 
+    // Legacy UNIQUE (member_id, status, is_deleted) blocks a 2nd Expired row.
+    // Check-in sync Active→Expired then crashes with ER_DUP_ENTRY / uq_member_mem.
+    // Keep "one Active" via app + optional generated unique below.
+    await this.dropIndexIfExists('uq_member_memberships_member_active');
+    await this.dropIndexIfExists('uq_member_mem');
+    await this.ensureOneActiveMembershipConstraint();
+
     await this.syncDerivedFields();
   }
 
+  private async dropIndexIfExists(indexName: string): Promise<void> {
+    const [rows] = await mysqlPool.query<Array<RowDataPacket & { count: number }>>(
+      `
+      SELECT COUNT(*) AS count
+      FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'member_memberships'
+        AND INDEX_NAME = ?
+      `,
+      [indexName],
+    );
+    if ((rows[0]?.count ?? 0) === 0) return;
+    await mysqlPool.query(`ALTER TABLE member_memberships DROP INDEX \`${indexName}\``);
+  }
+
+  /**
+   * At most one non-deleted Active membership per member.
+   * Multiple Expired/Cancelled rows are allowed (history).
+   */
+  private async ensureOneActiveMembershipConstraint(): Promise<void> {
+    const [cols] = await mysqlPool.query<Array<RowDataPacket & { count: number }>>(
+      `
+      SELECT COUNT(*) AS count
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'member_memberships'
+        AND COLUMN_NAME = 'active_member_key'
+      `,
+    );
+    if ((cols[0]?.count ?? 0) === 0) {
+      await mysqlPool.query(`
+        ALTER TABLE member_memberships
+        ADD COLUMN active_member_key CHAR(36)
+          GENERATED ALWAYS AS (
+            CASE
+              WHEN status = 'Active' AND is_deleted = 0 THEN member_id
+              ELSE NULL
+            END
+          ) STORED
+      `);
+    }
+
+    const [idx] = await mysqlPool.query<Array<RowDataPacket & { count: number }>>(
+      `
+      SELECT COUNT(*) AS count
+      FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'member_memberships'
+        AND INDEX_NAME = 'uq_member_one_active'
+      `,
+    );
+    if ((idx[0]?.count ?? 0) > 0) return;
+
+    // If duplicate Active rows already exist, keep newest and soft-delete older ones.
+    await mysqlPool.query(`
+      UPDATE member_memberships older
+      INNER JOIN member_memberships newer
+        ON older.member_id = newer.member_id
+       AND older.id < newer.id
+       AND older.status = 'Active' AND older.is_deleted = 0
+       AND newer.status = 'Active' AND newer.is_deleted = 0
+      SET older.is_deleted = 1
+    `);
+
+    await mysqlPool.query(`
+      ALTER TABLE member_memberships
+      ADD UNIQUE KEY uq_member_one_active (active_member_key)
+    `);
+  }
+
   async syncDerivedFields(): Promise<void> {
+    // remaining_days always safe
     await mysqlPool.query(`
       UPDATE member_memberships
-      SET
-        remaining_days = GREATEST(DATEDIFF(expire_date, CURRENT_DATE()), 0),
-        status = CASE
-          WHEN status = 'Active' AND expire_date < CURRENT_DATE() THEN 'Expired'
-          ELSE status
-        END
+      SET remaining_days = GREATEST(DATEDIFF(expire_date, CURRENT_DATE()), 0)
       WHERE is_deleted = 0
+    `);
+
+    // Expire past-due Active rows one logical step at a time.
+    // (After unique-key migration this no longer collides with prior Expired rows.)
+    await mysqlPool.query(`
+      UPDATE member_memberships
+      SET status = 'Expired'
+      WHERE is_deleted = 0
+        AND status = 'Active'
+        AND expire_date < CURRENT_DATE()
     `);
   }
 
