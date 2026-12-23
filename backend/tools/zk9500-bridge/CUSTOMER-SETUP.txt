@@ -1,38 +1,24 @@
-Dragon Gym - ZK9500 customer PC checklist
-=========================================
+Dragon Gym ZK9500 - customer PC (v4 self-contained)
+====================================================
 
-spawn UNKNOWN on the website usually means one of:
-  A) Bridge not running  -> browser fell back to Linux API (fixed in latest frontend)
-  B) Zk9500Poc.exe cannot start on this PC
+Error ZK-E10 / spawn UNKNOWN
+  Bridge can talk to the website, but Windows cannot START poc\Zk9500Poc.exe.
 
-Required on the Windows PC that has the fingerprint reader:
-  1. Node.js LTS (https://nodejs.org) - check: node -v
-  2. .NET 8 Desktop Runtime **x86** (https://dotnet.microsoft.com/download/dotnet/8.0)
-     - Install "Desktop Runtime" x86, not only x64
-  3. ZKFinger Standard SDK 5.3.0.33 (install + register ActiveX)
-  4. This bridge package (server.mjs + poc\Zk9500Poc.exe + DLLs)
-  5. USB ZK9500 plugged in (VID_1B55&PID_0124)
+This v4 package embeds .NET 8 x86 Desktop runtime inside poc\ (no separate
+Desktop Runtime install required for the PoC itself).
 
-Install / start
-  - Run install.cmd as Administrator (or start-bridge.ps1)
-  - Open http://127.0.0.1:18787/api/health
-    Expect: "status":"ok","pocFound":true
+Still required:
+  1. Node.js LTS (for server.mjs bridge)
+  2. ZKFinger Standard SDK 5.3.0.33  -> run setup.exe as Administrator
+  3. USB ZK9500 plugged in
+  4. Bridge running: http://127.0.0.1:18787/api/health  -> pocFound true
 
-Manual PoC test
-  - Double-click poc\Zk9500Poc.exe
-  - If Windows shows missing runtime / crash -> fix .NET 8 x86 + SDK first
-  - Place finger; should beep / print RESULT lines
+Steps
+  A. Unzip package. Run install.cmd as Admin.
+  B. Run test-poc.cmd  (must print "ZK9500 Console PoC starting...")
+     - If test-poc fails with COM/ActiveX error: reinstall SDK setup.exe
+     - If test-poc works but website fails: Chrome Local network permission + hard refresh
+  C. Open https://dragongym.kepsap.com/customer-checkin
 
-Chrome
-  - Open https://dragongym.kepsap.com/customer-checkin
-  - Allow "Local network" / Private Network Access when prompted
-  - Hard refresh (Ctrl+F5) after frontend deploy
-
-Error codes
-  ZK_BRIDGE_OFFLINE  bridge not reachable on 127.0.0.1:18787
-  ZK-E10 / spawn     PoC failed to start (.NET / SDK / AV)
-  ZK-E01             package not installed
-  ZK-E03             USB not plugged
-  ZK-E07             bridge process not running
-
-Sunmi QR is SEPARATE - needs Interception driver, NOT ZK SDK.
+Do NOT install only x64 .NET and expect the old thin exe to work.
+v4 poc is win-x86 self-contained (~150MB).

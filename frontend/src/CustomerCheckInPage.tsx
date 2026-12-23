@@ -215,9 +215,12 @@ export default function CustomerCheckInPage() {
             const rawMsg = apiError.message ?? '';
             const isBridgeOffline =
               code === 'ZK_BRIDGE_OFFLINE' ||
-              /127\.0\.0\.1:18787|ZK9500 bridge|local network/i.test(rawMsg);
+              /127\.0\.0\.1:18787|ZK9500 bridge|local network|ยังไม่ต่อ ZK9500/i.test(rawMsg);
             const isSpawnFail =
-              code === 'FINGERPRINT_DEVICE_START_FAILED' || /spawn\s+unknown/i.test(rawMsg);
+              code === 'FINGERPRINT_DEVICE_START_FAILED' ||
+              /spawn\s+unknown|ZK-E10|Zk9500Poc|เริ่มโปรแกรมสแกนนิ้วไม่สำเร็จ|เครื่องสแกนนิ้วเริ่มไม่สำเร็จ/i.test(
+                rawMsg,
+              );
             const isTransientCaptureError = [
               'FINGERPRINT_CAPTURE_FAILED',
               'FINGERPRINT_CAPTURE_TIMEOUT',
