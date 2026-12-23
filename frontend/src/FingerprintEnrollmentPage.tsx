@@ -567,7 +567,7 @@ export function FingerprintEnrollmentPage() {
         templateData: item.templateData,
       }));
 
-      // 1) One BeginEnroll session for smooth 4-sample progress bar.
+      // One BeginEnroll session for smooth 4-sample progress bar, then autosave.
       const enrollResponse = await deviceRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
         method: 'POST',
         body: JSON.stringify({
@@ -576,10 +576,10 @@ export function FingerprintEnrollmentPage() {
           templates: templatePayload,
         }),
       });
+
       const enrolled = mapIdentifyMetadata(enrollResponse.data, templates);
       setLiveProgressCount(requiredScanCount);
 
-      // iPhone-like: after place/lift x4, save immediately (no extra verify press).
       const duplicateError = getDuplicateError(enrolled, selectedMemberId, selectedFingerName);
       if (duplicateError) {
         playTone('error');
@@ -595,6 +595,7 @@ export function FingerprintEnrollmentPage() {
       await handleEnroll([enrolled]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ไม่สามารถจับภาพลายนิ้วมือได้');
+      announceDeviceLock('released');
     } finally {
       setScanLoading(false);
     }

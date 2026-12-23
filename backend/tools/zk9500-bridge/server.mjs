@@ -429,24 +429,11 @@ async function handleCapture(req, res, origin, body) {
       { preempt: true },
     );
 
+    // Do NOT run a second PoC probe here: older Zk9500Poc builds ignore probe mode and
+    // reopen the sensor, so the UI sits at 4/4 forever waiting for another finger.
+    // Map whatever identify hits came from the enroll session and return immediately.
     let identifyFid = captured.identifiedMemberId;
     let identifyScore = captured.matchScore;
-    // Fallback: probe final template offline if live identify missed (needs newer PoC).
-    if ((!identifyFid || identifyFid === '-1') && captured.templateData && templates.length > 0) {
-      try {
-        const probed = await withLock(() => identifyCapturedTemplateOnly(captured.templateData, templates), { preempt: true });
-        if (probed?.fid && probed.fid !== '-1') {
-          identifyFid = probed.fid;
-          identifyScore = probed.score ? Number(probed.score) : identifyScore;
-          log(`capture post-identify hit fid=${identifyFid} score=${identifyScore}`);
-        } else {
-          log('capture post-identify no match');
-        }
-      } catch (error) {
-        log(`capture post-identify failed: ${error instanceof Error ? error.message : 'unknown'}`);
-      }
-    }
-
     const matched = identifyFid ? templates.find((t) => String(t.id) === String(identifyFid)) : null;
     const data = {
       ...captured,
@@ -457,6 +444,7 @@ async function handleCapture(req, res, origin, body) {
       identifiedMemberName: matched?.memberName ?? null,
       identifiedFingerName: matched?.fingerName ?? null,
     };
+    setProgress({ active: false, completed: enrollCount, total: enrollCount, status: 'completed' });
     sendJson(res, 200, { data }, origin, req);
   } catch (error) {
     setProgress({ active: false, status: 'error' });
