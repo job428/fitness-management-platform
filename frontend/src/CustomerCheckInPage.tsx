@@ -211,40 +211,58 @@ export default function CustomerCheckInPage() {
         }
         return;
       }
-      const isTransientCaptureError = [
-        'FINGERPRINT_CAPTURE_FAILED',
-        'FINGERPRINT_CAPTURE_TIMEOUT',
-        'FINGERPRINT_DEVICE_NO_RESULT',
-        'FINGERPRINT_DEVICE_START_FAILED',
-        'FINGERPRINT_DEVICE_NOT_FOUND',
-      ].includes(apiError.code ?? '');
-      if (isTransientCaptureError) {
-        if (mountedRef.current) {
-          // ถ้ากำลังโชว์การ์ดผลอยู่ ห้ามลบทิ้ง (อุปกรณ์อ่านนิ้วสะดุดระหว่างนั้นได้)
-          if (resultShownRef.current) { scheduleScan(2500); return; }
-          setResult(null);
-          setPhase('ready');
-          setMessage(READY_MESSAGE);
-          scheduleScan(5000);
-        }
-        return;
-      }
-      if (mountedRef.current) {
-        setResult(null);
-        setPhase('denied');
-        void playKioskTone('error');
-        const isNotRecognized = apiError.code === 'FINGERPRINT_NOT_RECOGNIZED';
-        const isCheckInDenied = apiError.code === 'CHECKIN_NOT_ALLOWED';
-        setMessage(
-          isNotRecognized
-            ? 'ไม่พบลายนิ้วมือในระบบ — ลองวางนิ้วอีกครั้ง'
-            : isCheckInDenied
-              ? `ยืนยันตัวตนแล้ว แต่เช็กอินไม่ได้: ${apiError.message}`
-              : apiError.message || 'สแกนลายนิ้วมือไม่สำเร็จ — ลองใหม่อีกครั้ง',
-        );
-        markResultShown();
-        armResultTimer(4500, clearResult);
-      }
+      const code = apiError.code ?? '';
+            const rawMsg = apiError.message ?? '';
+            const isBridgeOffline =
+              code === 'ZK_BRIDGE_OFFLINE' ||
+              /127\.0\.0\.1:18787|ZK9500 bridge|local network/i.test(rawMsg);
+            const isSpawnFail =
+              code === 'FINGERPRINT_DEVICE_START_FAILED' || /spawn\s+unknown/i.test(rawMsg);
+            const isTransientCaptureError = [
+              'FINGERPRINT_CAPTURE_FAILED',
+              'FINGERPRINT_CAPTURE_TIMEOUT',
+              'FINGERPRINT_DEVICE_NO_RESULT',
+              'FINGERPRINT_DEVICE_START_FAILED',
+              'FINGERPRINT_DEVICE_NOT_FOUND',
+              'ZK_BRIDGE_OFFLINE',
+              'FINGERPRINT_CAPTURE_ABORTED',
+            ].includes(code) || isSpawnFail || isBridgeOffline;
+            if (isTransientCaptureError) {
+              if (mountedRef.current) {
+                // ถ้ากำลังโชว์การ์ดผลอยู่ ห้ามลบทิ้ง (อุปกรณ์อ่านนิ้วสะดุดระหว่างนั้นได้)
+                if (resultShownRef.current) { scheduleScan(2500); return; }
+                setResult(null);
+                setPhase('ready');
+                setFingerprintOnline(false);
+                if (isBridgeOffline) {
+                  setMessage('ยังไม่ต่อ ZK9500 bridge (127.0.0.1:18787) — รัน start-bridge บนเครื่องนี้ แล้วอนุญาต Local network ใน Chrome');
+                  scheduleScan(8000);
+                } else if (isSpawnFail) {
+                  setMessage('เครื่องสแกนนิ้วเริ่มไม่สำเร็จ (ZK-E10) — ตรวจ .NET 8 x86 + ZKFinger SDK + เสียบ USB');
+                  scheduleScan(8000);
+                } else {
+                  setMessage(READY_MESSAGE);
+                  scheduleScan(5000);
+                }
+              }
+              return;
+            }
+            if (mountedRef.current) {
+              setResult(null);
+              setPhase('denied');
+              void playKioskTone('error');
+              const isNotRecognized = apiError.code === 'FINGERPRINT_NOT_RECOGNIZED';
+              const isCheckInDenied = apiError.code === 'CHECKIN_NOT_ALLOWED';
+              setMessage(
+                isNotRecognized
+                  ? 'ไม่พบลายนิ้วมือในระบบ — ลองวางนิ้วอีกครั้ง'
+                  : isCheckInDenied
+                    ? `ยืนยันตัวตนแล้ว แต่เช็กอินไม่ได้: ${apiError.message}`
+                    : apiError.message || 'สแกนลายนิ้วมือไม่สำเร็จ — ลองใหม่อีกครั้ง',
+              );
+              markResultShown();
+              armResultTimer(4500, clearResult);
+            }
     } finally {
       busyRef.current = false;
       abortRef.current = null;

@@ -1,6 +1,27 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
+function Find-NodeExe {
+  $cmd = Get-Command node -ErrorAction SilentlyContinue
+  if ($cmd -and $cmd.Source) { return $cmd.Source }
+  $candidates = @(
+    (Join-Path $env:ProgramFiles 'nodejs\node.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'nodejs\node.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Programs\node\node.exe'),
+    (Join-Path $env:LOCALAPPDATA 'fnm_multishells\node.exe')
+  )
+  foreach ($p in $candidates) {
+    if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+  }
+  # machine PATH may be incomplete under elevated shell
+  $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  $env:Path = @($machinePath, $userPath, $env:Path) -join ';'
+  $cmd2 = Get-Command node -ErrorAction SilentlyContinue
+  if ($cmd2 -and $cmd2.Source) { return $cmd2.Source }
+  return $null
+}
+
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -20,10 +41,11 @@ $api = Read-Host "Fitness API base (Enter = $defaultApi)"
 if ([string]::IsNullOrWhiteSpace($api)) { $api = $defaultApi }
 $api = $api.Trim().TrimEnd('/')
 
-$node = Get-Command node -ErrorAction SilentlyContinue
-if (-not $node) {
-  throw 'Node.js not found. Install LTS from https://nodejs.org then rerun install.'
+$nodeExe = Find-NodeExe
+if (-not $nodeExe) {
+  throw 'Node.js not found. Install LTS from https://nodejs.org (Add to PATH), open NEW admin cmd, run node -v, then rerun install.'
 }
+Write-Host "Using node: $nodeExe"
 
 $poc = Join-Path $root 'poc\Zk9500Poc.exe'
 if (-not (Test-Path $poc)) {
@@ -57,6 +79,7 @@ Write-Host ''
 Write-Host 'ZK9500 bridge installed'
 Write-Host '  health: http://127.0.0.1:18787/api/health'
 Write-Host "  api:    $api"
-Write-Host 'Open https://dragongym.kepsap.com/fingerprints/enrollment and scan'
+Write-Host 'Also need: .NET 8 Desktop Runtime x86 + ZKFinger SDK 5.3'
+Write-Host 'Open https://dragongym.kepsap.com/customer-checkin'
 Write-Host 'Press Enter to close...'
 [void][Console]::ReadLine()

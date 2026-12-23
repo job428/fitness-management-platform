@@ -173,15 +173,20 @@ async function captureOnce({ timeoutMs = 95000, enrollCount = 1, templates = [] 
   let progressCount = 0;
 
   return await new Promise((resolve, reject) => {
-    const child = spawn(exe, [], {
-      windowsHide: true,
-      env: {
-        ...process.env,
-        ZK9500_CAPTURE_IMAGE_PATH: imagePath,
-        ZK9500_ENROLL_COUNT: String(count),
-        ...(templates.length > 0 ? { ZK9500_IDENTIFY_TEMPLATES_PATH: templatesPath } : {}),
-      },
-    });
+      const pocDir = path.dirname(exe);
+      const child = spawn(exe, [], {
+        cwd: pocDir,
+        windowsHide: true,
+        shell: false,
+        env: {
+          ...process.env,
+          // Prefer DLLs next to the exe (interop + any native deps)
+          PATH: `${pocDir}${path.delimiter}${process.env.PATH || ''}`,
+          ZK9500_CAPTURE_IMAGE_PATH: imagePath,
+          ZK9500_ENROLL_COUNT: String(count),
+          ...(templates.length > 0 ? { ZK9500_IDENTIFY_TEMPLATES_PATH: templatesPath } : {}),
+        },
+      });
 
     let settled = false;
     const settle = (fn) => (value) => {
@@ -246,11 +251,27 @@ async function captureOnce({ timeoutMs = 95000, enrollCount = 1, templates = [] 
       }
     });
     child.on('error', (error) => {
-      const err = new Error(`เริ่ม Zk9500Poc ไม่สำเร็จ: ${error.message}`);
-      err.code = 'FINGERPRINT_DEVICE_START_FAILED';
-      err.statusCode = 500;
-      fail(err);
-    });
+          const raw = error?.message || String(error);
+          log(`spawn error exe=${exe} msg=${raw}`);
+          let hint = raw;
+          if (/spawn\s+unknown/i.test(raw) || /unknown/i.test(raw)) {
+            hint =
+              'spawn UNKNOWN (ZK-E10): ตรวจ .NET 8 Desktop Runtime x86, ZKFinger SDK 5.3 ActiveX, และลองดับเบิลคลิก poc\\Zk9500Poc.exe';
+          } else if (/enoent/i.test(raw)) {
+            hint = `ไม่พบไฟล์ exe: ${exe}`;
+          } else if (/eacces|eperm/i.test(raw)) {
+            hint = 'ถูกบล็อกสิทธิ์/แอนตี้ไวรัส ตอนเปิด Zk9500Poc.exe';
+          }
+          const err = new Error(`เริ่ม Zk9500Poc ไม่สำเร็จ: ${hint}`);
+          err.code = 'FINGERPRINT_DEVICE_START_FAILED';
+          err.statusCode = 500;
+          err.details = [
+            { field: 'exe', reason: exe },
+            { field: 'cwd', reason: pocDir },
+            { field: 'spawn', reason: raw },
+          ];
+          fail(err);
+        });
     child.on('close', async (code) => {
       const resultLine = [...stdoutLines].reverse().find((l) => stripConsolePrefix(l).includes('RESULT|status='));
       if (!resultLine) {

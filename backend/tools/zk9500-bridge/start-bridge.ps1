@@ -1,7 +1,29 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$node = Get-Command node -ErrorAction SilentlyContinue
-if (-not $node) { throw 'Node.js not found. Install LTS from https://nodejs.org' }
+
+function Find-NodeExe {
+  $cmd = Get-Command node -ErrorAction SilentlyContinue
+  if ($cmd -and $cmd.Source) { return $cmd.Source }
+  $candidates = @(
+    (Join-Path $env:ProgramFiles 'nodejs\node.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'nodejs\node.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Programs\node\node.exe')
+  )
+  foreach ($p in $candidates) {
+    if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+  }
+  $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  $env:Path = @($machinePath, $userPath, $env:Path) -join ';'
+  $cmd2 = Get-Command node -ErrorAction SilentlyContinue
+  if ($cmd2 -and $cmd2.Source) { return $cmd2.Source }
+  return $null
+}
+
+$nodeExe = Find-NodeExe
+if (-not $nodeExe) {
+  throw 'Node.js not found. Install LTS from https://nodejs.org then rerun.'
+}
 
 $log = Join-Path $root 'bridge.log'
 if (-not $env:ZK9500_BRIDGE_PORT) { $env:ZK9500_BRIDGE_PORT = '18787' }
@@ -15,15 +37,21 @@ if (-not $env:ZK9500_POC_EXE) {
 }
 
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-  Where-Object { $_.Name -match 'node' -and $_.CommandLine -match 'zk9500-bridge' -and $_.CommandLine -match 'server\.mjs' } |
+  Where-Object { $_.Name -match 'node' -and $_.CommandLine -match 'zk9500-bridge|server\.mjs' -and $_.CommandLine -match '18787|server\.mjs' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
-Start-Sleep -Milliseconds 400
+# also free the port if something else holds it
+try {
+  Get-NetTCPConnection -LocalPort ([int]$env:ZK9500_BRIDGE_PORT) -State Listen -ErrorAction SilentlyContinue |
+    ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+} catch {}
+
+Start-Sleep -Milliseconds 500
 $stamp = [DateTime]::Now.ToString('s')
-Add-Content -Path $log -Value "[$stamp] start-bridge port=$($env:ZK9500_BRIDGE_PORT) api=$($env:ZK9500_BRIDGE_API_URL)" -Encoding utf8
+Add-Content -Path $log -Value "[$stamp] start-bridge port=$($env:ZK9500_BRIDGE_PORT) api=$($env:ZK9500_BRIDGE_API_URL) node=$nodeExe" -Encoding utf8
 
 $server = Join-Path $root 'server.mjs'
-Start-Process -FilePath $node.Source -ArgumentList @("`"$server`"") -WorkingDirectory $root -WindowStyle Hidden
+Start-Process -FilePath $nodeExe -ArgumentList @("`"$server`"") -WorkingDirectory $root -WindowStyle Hidden
 Start-Sleep -Seconds 1
 
 try {
