@@ -496,6 +496,42 @@ export function FingerprintEnrollmentPage() {
     }
   }
 
+  function mapIdentifyMetadata(captured: LiveFingerprintCapture, templates: IdentifyTemplate[]): LiveFingerprintCapture {
+    const next = { ...captured };
+    if (!(next.identifiedMemberId || next.identifiedEnrollmentId)) return next;
+    const matched =
+      templates.find((item) => String(item.id) === String(next.identifiedEnrollmentId ?? next.identifiedMemberId)) ||
+      templates.find((item) => item.memberId === next.identifiedMemberId);
+    if (!matched) return next;
+    next.identifiedEnrollmentId = matched.id;
+    next.identifiedMemberId = matched.memberId;
+    next.identifiedMemberCode = matched.memberCode ?? null;
+    next.identifiedMemberName = matched.memberName ?? null;
+    next.identifiedFingerName = matched.fingerName ?? null;
+    return next;
+  }
+
+  function getDuplicateError(
+    captured: LiveFingerprintCapture,
+    memberId: string,
+    fingerName: string,
+  ): string | null {
+    if (captured.identifiedMemberId && captured.identifiedMemberId !== memberId) {
+      const who = captured.identifiedMemberName
+        ? `${captured.identifiedMemberName}${captured.identifiedMemberCode ? ` (${captured.identifiedMemberCode})` : ''}${captured.identifiedFingerName ? ` · ${captured.identifiedFingerName}` : ''}`
+        : captured.identifiedMemberId;
+      return `ลายนิ้วมือนี้มีในระบบแล้ว — ลงทะเบียนกับ ${who}`;
+    }
+    if (
+      captured.identifiedMemberId === memberId &&
+      captured.identifiedFingerName &&
+      captured.identifiedFingerName !== fingerName
+    ) {
+      return `ลายนิ้วมือนี้ถูกลงทะเบียนเป็น ${captured.identifiedFingerName} ของสมาชิกคนนี้อยู่แล้ว`;
+    }
+    return null;
+  }
+
   async function handleCaptureSample() {
     if (!selectedMemberId) {
       setError('กรุณาเลือกสมาชิกก่อน');
@@ -510,10 +546,10 @@ export function FingerprintEnrollmentPage() {
     setScanLoading(true);
     setLiveProgressCount(0);
     setError('');
-    setMessage(`กำลังลงทะเบียน ${activeFingerRef.current} — วางนิ้วต่อเนื่อง ${requiredScanCount} ครั้งค่ะ...`);
+    const selectedFingerName = activeFingerRef.current || selectedFinger;
+    setMessage(`กำลังลงทะเบียน ${selectedFingerName} — วางนิ้วต่อเนื่อง ${requiredScanCount} ครั้งค่ะ...`);
 
     try {
-      // Load existing templates so local bridge can identify duplicates during enroll.
       let templates: IdentifyTemplate[] = [];
       try {
         const templateResponse = await apiRequest<{ data: IdentifyTemplate[] }>('/fingerprints/device/identify-templates');
@@ -531,18 +567,32 @@ export function FingerprintEnrollmentPage() {
         templateData: item.templateData,
       }));
 
-      // Do 4 separate BeginCapture calls (enrollCount=1). This is the same path as
-      // check-in identify and works with the current Windows PoC/bridge.
-      // (BeginEnroll multi-count does not reliably return duplicate matches.)
-      let best: LiveFingerprintCapture | null = null;
-      let bestQuality = -1;
-      const selectedFingerName = activeFingerRef.current || selectedFinger;
+      // 1) One BeginEnroll session for smooth 4-sample progress bar.
+      const enrollResponse = await deviceRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
+        method: 'POST',
+        body: JSON.stringify({
+          timeoutMs: 120000,
+          enrollCount: requiredScanCount,
+          templates: templatePayload,
+        }),
+      });
+      let enrolled = mapIdentifyMetadata(enrollResponse.data, templates);
+      setLiveProgressCount(requiredScanCount);
 
-      for (let i = 0; i < requiredScanCount; i += 1) {
-        setLiveProgressCount(i);
-        setMessage(`กำลังลงทะเบียน ${selectedFingerName} — วางนิ้วครั้งที่ ${i + 1}/${requiredScanCount}`);
+      let duplicateError = getDuplicateError(enrolled, selectedMemberId, selectedFingerName);
+      if (duplicateError) {
+        playTone('error');
+        setError(duplicateError);
+        setEnrollmentStep('info');
+        announceDeviceLock('released');
+        return;
+      }
 
-        const response = await deviceRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
+      // 2) Reliable duplicate check: one BeginCapture identify (same path as check-in).
+      // BeginEnroll often misses identify on current PoC; this final press catches duplicates.
+      if (templates.length > 0) {
+        setMessage('ครบ 4 ครั้งแล้ว — วางนิ้วอีก 1 ครั้งเพื่อตรวจว่าซ้ำในระบบหรือไม่');
+        const verifyResponse = await deviceRequest<{ data: LiveFingerprintCapture }>('/fingerprints/device/capture', {
           method: 'POST',
           body: JSON.stringify({
             timeoutMs: 45000,
@@ -550,62 +600,31 @@ export function FingerprintEnrollmentPage() {
             templates: templatePayload,
           }),
         });
-
-        const captured = { ...response.data };
-        // Bridge may return enrollment fid; map to member metadata.
-        if (captured.identifiedMemberId || captured.identifiedEnrollmentId) {
-          const matched =
-            templates.find((item) => String(item.id) === String(captured.identifiedEnrollmentId ?? captured.identifiedMemberId)) ||
-            templates.find((item) => item.memberId === captured.identifiedMemberId);
-          if (matched) {
-            captured.identifiedEnrollmentId = matched.id;
-            captured.identifiedMemberId = matched.memberId;
-            captured.identifiedMemberCode = matched.memberCode ?? null;
-            captured.identifiedMemberName = matched.memberName ?? null;
-            captured.identifiedFingerName = matched.fingerName ?? null;
-          }
-        }
-
-        // Block as soon as any of the 4 scans matches another member / other finger slot.
-        if (captured.identifiedMemberId && captured.identifiedMemberId !== selectedMemberId) {
-          const who = captured.identifiedMemberName
-            ? `${captured.identifiedMemberName}${captured.identifiedMemberCode ? ` (${captured.identifiedMemberCode})` : ''}${captured.identifiedFingerName ? ` · ${captured.identifiedFingerName}` : ''}`
-            : captured.identifiedMemberId;
+        const verified = mapIdentifyMetadata(verifyResponse.data, templates);
+        duplicateError = getDuplicateError(verified, selectedMemberId, selectedFingerName);
+        if (duplicateError) {
           playTone('error');
-          setError(`ลายนิ้วมือนี้มีในระบบแล้ว — ลงทะเบียนกับ ${who}`);
+          setError(duplicateError);
           setEnrollmentStep('info');
           announceDeviceLock('released');
           return;
         }
-        if (
-          captured.identifiedMemberId === selectedMemberId &&
-          captured.identifiedFingerName &&
-          captured.identifiedFingerName !== selectedFingerName
-        ) {
-          playTone('error');
-          setError(`ลายนิ้วมือนี้ถูกลงทะเบียนเป็น ${captured.identifiedFingerName} ของสมาชิกคนนี้อยู่แล้ว`);
-          setEnrollmentStep('info');
-          announceDeviceLock('released');
-          return;
-        }
-
-        const quality = captured.quality ?? -1;
-        if (!best || quality >= bestQuality) {
-          best = captured;
-          bestQuality = quality;
-        }
-        setLiveProgressCount(i + 1);
+        // Keep identify metadata from verify on the enrolled template we will save.
+        enrolled = {
+          ...enrolled,
+          identifiedMemberId: verified.identifiedMemberId ?? enrolled.identifiedMemberId ?? null,
+          identifiedEnrollmentId: verified.identifiedEnrollmentId ?? enrolled.identifiedEnrollmentId ?? null,
+          identifiedMemberCode: verified.identifiedMemberCode ?? enrolled.identifiedMemberCode ?? null,
+          identifiedMemberName: verified.identifiedMemberName ?? enrolled.identifiedMemberName ?? null,
+          identifiedFingerName: verified.identifiedFingerName ?? enrolled.identifiedFingerName ?? null,
+          matchScore: verified.matchScore ?? enrolled.matchScore ?? null,
+        };
       }
 
-      if (!best) {
-        setError('ยังไม่มีตัวอย่างลายนิ้วมือให้บันทึก');
-        return;
-      }
-
-      setScanSamples([best]);
+      setScanSamples([enrolled]);
       playTone('success');
-      setMessage(`เก็บลายนิ้วมือครบ ${requiredScanCount} ครั้งแล้ว กำลังตรวจซ้ำและบันทึกลงระบบ...`);
-      await handleEnroll([best]);
+      setMessage('ตรวจลายนิ้วซ้ำผ่านแล้ว กำลังบันทึกลงระบบ...');
+      await handleEnroll([enrolled]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ไม่สามารถจับภาพลายนิ้วมือได้');
     } finally {
@@ -732,7 +751,7 @@ export function FingerprintEnrollmentPage() {
                     </option>
                   ))}
                 </select>
-                <p className="mt-2 text-xs text-slate-400">เมื่อสแกนครบระบบจะเช็คว่าลายนิ้วซ้ำกับสมาชิกอื่นหรือไม่ ก่อนบันทึก</p>
+                <p className="mt-2 text-xs text-slate-400">สแกน 4 ครั้งต่อเนื่อง แล้ววางอีก 1 ครั้งเพื่อตรวจลายนิ้วซ้ำก่อนบันทึก</p>
               </label>
             </div>
 
@@ -951,7 +970,7 @@ export function FingerprintEnrollmentPage() {
                 <div className="rounded-[2rem] border border-white/10 bg-white/5 p-5">
                   <h3 className="text-lg font-semibold text-white">คำแนะนำ</h3>
                   <ul className="mt-3 space-y-2 text-sm leading-6 text-slate-300">
-                    <li>• วางนิ้วเดิมซ้ำให้ครบจำนวนรอบ แล้วระบบจะเช็คลายนิ้วซ้ำก่อนบันทึก</li>
+                    <li>• วางนิ้วเดิมให้ครบ 4 ครั้ง แล้ววางอีก 1 ครั้งเพื่อตรวจว่าซ้ำในระบบหรือไม่</li>
                     <li>• ยกนิ้วออกก่อนแตะรอบถัดไป</li>
                     <li>• ครบรอบแล้วระบบจะบันทึกให้เองอัตโนมัติ</li>
                   </ul>
