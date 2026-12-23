@@ -1,24 +1,38 @@
 Dragon Gym ZK9500 - customer PC (v4 self-contained)
 ====================================================
 
-Error ZK-E10 / spawn UNKNOWN
-  Bridge can talk to the website, but Windows cannot START poc\Zk9500Poc.exe.
+## Main cause of ZK-E10 / spawn UNKNOWN on Windows 11
 
-This v4 package embeds .NET 8 x86 Desktop runtime inside poc\ (no separate
-Desktop Runtime install required for the PoC itself).
+**Smart App Control** blocks unsigned Zk9500Poc.exe
+(dialog: unverified publisher / Get apps from the Microsoft Store).
 
-Still required:
-  1. Node.js LTS (for server.mjs bridge)
-  2. ZKFinger Standard SDK 5.3.0.33  -> run setup.exe as Administrator
-  3. USB ZK9500 plugged in
-  4. Bridge running: http://127.0.0.1:18787/api/health  -> pocFound true
+Node cannot start the exe -> website shows ZK-E10 / spawn UNKNOWN.
 
-Steps
-  A. Unzip package. Run install.cmd as Admin.
-  B. Run test-poc.cmd  (must print "ZK9500 Console PoC starting...")
-     - If test-poc fails with COM/ActiveX error: reinstall SDK setup.exe
-     - If test-poc works but website fails: Chrome Local network permission + hard refresh
-  C. Open https://dragongym.kepsap.com/customer-checkin
+### Fix (do this first)
+1. Windows Security
+2. App & browser control
+3. Smart App Control settings -> **Off**
+4. Reboot
+5. Run **unblock-all.cmd** as Administrator (in bridge folder)
+6. Run **test-poc.cmd**
+   Must show: ZK9500 Console PoC starting...
 
-Do NOT install only x64 .NET and expect the old thin exe to work.
-v4 poc is win-x86 self-contained (~150MB).
+If SAC dialog still appears, SAC is still On — turn Off and reboot again.
+
+### Also required
+1. Node.js LTS (for server.mjs)
+2. ZKFinger SDK 5.3 setup.exe as Admin (ActiveX)
+3. USB ZK9500
+4. Bridge: install.cmd -> http://127.0.0.1:18787/api/health -> pocFound true
+5. Chrome: allow Local network for dragongym.kepsap.com
+
+### Package
+Prefer **v4** (self-contained poc\, ~60MB zip). v2 thin exe needs .NET 8 x86.
+
+### Order
+1. Turn Smart App Control Off + reboot
+2. unblock-all.cmd
+3. test-poc.cmd
+4. install.cmd / start-bridge
+5. health URL
+6. /customer-checkin (Ctrl+F5)

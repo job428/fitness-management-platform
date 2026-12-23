@@ -52,6 +52,34 @@ if (-not (Test-Path $poc)) {
   throw "Missing $poc"
 }
 
+# Mark of the Web + SmartScreen: unblock everything under this package
+function Unblock-Tree([string]$dir) {
+  if (-not (Test-Path -LiteralPath $dir)) { return }
+  Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+    try { Unblock-File -LiteralPath $_.FullName -ErrorAction SilentlyContinue } catch {}
+    try {
+      $zone = $_.FullName + ':Zone.Identifier'
+      if (Test-Path -LiteralPath $zone) { Remove-Item -LiteralPath $zone -Force -ErrorAction SilentlyContinue }
+    } catch {}
+  }
+}
+Write-Host 'Unblocking package files (Zone.Identifier)...'
+Unblock-Tree $root
+
+# Detect Smart App Control (common cause of spawn UNKNOWN on Win11)
+try {
+  $sac = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name 'VerifiedAndReputablePolicyState' -ErrorAction SilentlyContinue
+  # 0=Off 1=Enforce 2=Evaluation
+  if ($sac -and [int]$sac.VerifiedAndReputablePolicyState -eq 1) {
+    Write-Host ''
+    Write-Host 'WARNING: Smart App Control is ON (Enforce).' -ForegroundColor Yellow
+    Write-Host 'It blocks unsigned Zk9500Poc.exe -> website shows ZK-E10 / spawn UNKNOWN.'
+    Write-Host 'Fix: Windows Security > App and browser control > Smart App Control > Off'
+    Write-Host 'Then reboot and run test-poc.cmd again.'
+    Write-Host ''
+  }
+} catch {}
+
 [Environment]::SetEnvironmentVariable('ZK9500_BRIDGE_API_URL', $api, 'Machine')
 [Environment]::SetEnvironmentVariable('ZK9500_BRIDGE_PORT', '18787', 'Machine')
 [Environment]::SetEnvironmentVariable('ZK9500_POC_EXE', $poc, 'Machine')
